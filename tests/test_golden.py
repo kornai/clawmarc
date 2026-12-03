@@ -12,7 +12,7 @@ import pytest
 
 from mintkit._ref import REFERENCE_DIR
 
-from libangel_catalog import add_card_options, build_card
+from mintkit.libangel_catalog import add_card_options, build_card
 
 GOLDEN = Path(__file__).parent / "golden"
 SPEC = importlib.util.spec_from_file_location("mintkit_golden_capture", GOLDEN / "make_golden.py")
@@ -98,7 +98,7 @@ def _assert_sidecar_changes(old, new):
 @pytest.mark.model
 @pytest.mark.parametrize("alias", CAPTURE.MODELS)
 def test_model_recipes_against_baseline(alias, tmp_path, monkeypatch):
-    import libangel_mint
+    from mintkit import libangel_mint
 
     pytest.importorskip("sentence_transformers")
     from sentence_transformers import SentenceTransformer
