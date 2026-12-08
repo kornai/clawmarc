@@ -221,6 +221,8 @@ def _parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
     evaluate.add_argument("--latency-queries", type=_positive, default=100)
     evaluate.add_argument("--compare-run", type=Path)
     evaluate.add_argument("--lexical", action=argparse.BooleanOptionalAction, default=True)
+    evaluate.add_argument("--lexical-cache", metavar="DIR",
+                          help="Shared lexical store (default: .lexical next to the run); 'off' recomputes in memory")
     evaluate.add_argument("--output", type=Path, default=Path("benchmarks/retrieval.csv"))
     return parser, mint
 

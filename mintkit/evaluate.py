@@ -21,6 +21,7 @@ from .operations import read_run, variants
 from .reductions import normalize
 from .retrieve.backends import make_backends
 from .retrieve.matrix import CardMatrix, advisory_evict, card_rows, export_variant, write_strided
+from .retrieve.lexical import LexicalStore, cached_lexical_rankings
 from .retrieve.metrics import agreement, ir_metrics, lexical_rankings, rescore
 from .sources._io import read_qrels_tsv
 
@@ -377,11 +378,16 @@ def _run_to_run(
 def _lexical(
     run_dir: Path, alias: str, root: Path, output: dict[str, Any], ids: list[str],
     queries: list[dict[str, str]], qids: list[str], qrels: Qrels, args: argparse.Namespace,
+    store: LexicalStore | None = None,
 ) -> dict[str, Any]:
     """Score BM25 and TF-IDF baselines on the same documents and queries.
 
     Two texts are tried: ``card``, the body prefix stored on each card, and
-    ``full``, the extracted text saved with ``--keep-full-text``.
+    ``full``, the extracted text saved with ``--keep-full-text``. With a
+    store, each distinct text is tokenized once across all runs sharing it,
+    and the rankings of a given (ordered texts, queries) corpus are computed
+    once, so every model, chunker and reduction with the same texts reuses
+    them. The rankings are identical to the uncached reference.
 
     Args:
         run_dir: The run directory.
@@ -393,10 +399,11 @@ def _lexical(
         qids: The query ids.
         qrels: The run's judgments.
         args: The eval settings; nothing is computed without ``--lexical``.
+        store: The shared lexical store, or None for the in-memory reference.
 
     Returns:
-        ``{text field: {"bm25": metrics, "tfidf": metrics}}``, with a
-        ``status`` instead for a field whose text is missing or incomplete.
+        ``{text field: {"bm25": metrics, "tfidf": metrics, "lexical_index": reuse}}``,
+        with a ``status`` instead for a field whose text is missing or incomplete.
     """
     if not args.lexical:
         return {}
@@ -414,9 +421,37 @@ def _lexical(
         if any(doc_id not in docs for doc_id in ids):
             results[field] = {"status": "incomplete text coverage"}
             continue
-        rankings = lexical_rankings([docs[doc_id] for doc_id in ids], [query["text"] for query in queries], min(len(ids), 100))
+        texts = [docs[doc_id] for doc_id in ids]
+        query_texts = [query["text"] for query in queries]
+        k = min(len(ids), 100)
+        if store is None:
+            rankings, index = lexical_rankings(texts, query_texts, k), {"store": None}
+        else:
+            rankings, stats = cached_lexical_rankings(store, texts, query_texts, k)
+            index = stats.record()
         results[field] = {name: ir_metrics(ranks, qids, qrels, ids) for name, ranks in rankings.items()}
+        results[field]["lexical_index"] = index
     return results
+
+
+def _lexical_store(run_dir: Path, args: argparse.Namespace) -> LexicalStore | None:
+    """Open the shared lexical store named by ``--lexical-cache``.
+
+    The default is ``.lexical`` next to the run directory, so runs kept in the
+    same folder share tokenized documents and rankings. ``off`` uses the
+    in-memory reference implementation instead.
+
+    Args:
+        run_dir: The run directory.
+        args: The eval settings.
+
+    Returns:
+        The store, or None when lexical evaluation is off or uncached.
+    """
+    choice = getattr(args, "lexical_cache", None)
+    if not args.lexical or choice == "off":
+        return None
+    return LexicalStore(Path(choice).expanduser() if choice else run_dir.resolve().parent / ".lexical")
 
 
 def evaluate(args: argparse.Namespace) -> int:
@@ -469,6 +504,7 @@ def _evaluate(args: argparse.Namespace) -> int:
     qids = [query["qid"] for query in queries]
     qrels = read_qrels_tsv(run_dir / "qrels.tsv")
     rows = []
+    store = _lexical_store(run_dir, args)
     for alias, label, root, output in variants(
         run_dir, run, model=args.model, reduction=args.reduction, chunker=getattr(args, "chunker", None),
     ):
@@ -493,7 +529,7 @@ def _evaluate(args: argparse.Namespace) -> int:
         details = {
             "query_encoding_s": query_s, "query_cache_hit": cached, "collapse": _collapse(matrix),
             "run_to_run": _run_to_run(args.compare_run, alias, label, ids, matrix),
-            "lexical": _lexical(run_dir, alias, root, output, ids, queries, qids, qrels, args),
+            "lexical": _lexical(run_dir, alias, root, output, ids, queries, qids, qrels, args, store),
             "unavailable_dimensions": unavailable, "results": records,
         }
         results = run_dir / "eval" / alias / label
