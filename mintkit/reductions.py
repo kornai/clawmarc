@@ -29,6 +29,7 @@ REGISTRY = {
     "mean_tokw": Method({"weights": "tokens"}, "mean_tokw"),
     "mean": Method({}, "mean"),
     "max": Method({}, "max"),
+    "first": Method({}, "first"),
     "head": Method({"decay": 0.9}, "head"),
     "ema": Method({"alpha": 0.5, "order": "forward"}, "ema"),
     "ctxprefix": Method({"prev_tokens": 64, "title": 1}, "mean_tokw"),
@@ -115,6 +116,9 @@ class Reduction:
           token count; with ``weights=new`` each chunk is weighted only by the
           tokens no earlier chunk covered (for overlapping chunkers).
         * ``mean`` / ``max``: element-wise mean or maximum.
+        * ``first``: the first chunk's vector alone. With a fixed chunker of
+          the model's full window this is the truncated document (the rest of
+          the document is left out).
         * ``head``: weighted mean with weight ``decay ** position``, favouring
           the first chunks.
         * ``ema``: exponential moving average ``state = (1 - alpha) * state +
@@ -150,6 +154,8 @@ class Reduction:
             return normalize(chunks.mean(axis=0))
         if operation == "max":
             return normalize(chunks.max(axis=0))
+        if operation == "first":
+            return normalize(chunks[0])
         if operation == "head":
             positions = np.arange(len(chunks), dtype=np.float32)
             return normalize(np.average(chunks, axis=0, weights=self.options["decay"] ** positions))

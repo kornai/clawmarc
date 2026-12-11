@@ -392,6 +392,13 @@ def test_boundary_shifts_and_fallbacks_recorded():
     assert all(c <= 10 for c in plan_fb.token_counts)
 
 
+def test_first_reduction_keeps_only_the_first_chunk():
+    first = parse_reductions(["first"])[0]
+    assert first.canonical == {"name": "first", "version": 1}
+    chunks = np.array([[3.0, 4.0], [0.0, 1.0], [1.0, 0.0]], dtype=np.float32)
+    np.testing.assert_allclose(first.reduce(chunks, [100, 50, 10]), [0.6, 0.8], rtol=1e-6)
+
+
 # ---------------------------------------------------------------------------
 # 4. mean_tokw:weights=new (§3.5)
 # ---------------------------------------------------------------------------
