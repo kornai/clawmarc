@@ -1,0 +1,89 @@
+{"qid": "C11", "text": "strategy/plans"}
+{"qid": "C12", "text": "legal/judicial"}
+{"qid": "C13", "text": "regulation/policy"}
+{"qid": "C14", "text": "share listings"}
+{"qid": "C1511", "text": "annual results"}
+{"qid": "C16", "text": "insolvency/liquidity"}
+{"qid": "C17", "text": "funding/capital"}
+{"qid": "C171", "text": "share capital"}
+{"qid": "C172", "text": "bonds/debt issues"}
+{"qid": "C173", "text": "loans/credits"}
+{"qid": "C174", "text": "credit ratings"}
+{"qid": "C181", "text": "mergers/acquisitions"}
+{"qid": "C182", "text": "asset transfers"}
+{"qid": "C183", "text": "privatisations"}
+{"qid": "C21", "text": "production/services"}
+{"qid": "C22", "text": "new products/services"}
+{"qid": "C23", "text": "research/development"}
+{"qid": "C24", "text": "capacity/facilities"}
+{"qid": "C31", "text": "markets/marketing"}
+{"qid": "C311", "text": "domestic markets"}
+{"qid": "C312", "text": "external markets"}
+{"qid": "C313", "text": "market share"}
+{"qid": "C32", "text": "advertising/promotion"}
+{"qid": "C33", "text": "contracts/orders"}
+{"qid": "C331", "text": "defence contracts"}
+{"qid": "C34", "text": "monopolies/competition"}
+{"qid": "C41", "text": "management"}
+{"qid": "C411", "text": "management moves"}
+{"qid": "C42", "text": "labour"}
+{"qid": "E11", "text": "economic performance"}
+{"qid": "E12", "text": "monetary/economic"}
+{"qid": "E121", "text": "money supply"}
+{"qid": "E13", "text": "inflation/prices"}
+{"qid": "E131", "text": "consumer prices"}
+{"qid": "E132", "text": "wholesale prices"}
+{"qid": "E14", "text": "consumer finance"}
+{"qid": "E141", "text": "personal income"}
+{"qid": "E142", "text": "consumer credit"}
+{"qid": "E143", "text": "retail sales"}
+{"qid": "E21", "text": "government finance"}
+{"qid": "E211", "text": "expenditure/revenue"}
+{"qid": "E212", "text": "government borrowing"}
+{"qid": "E31", "text": "output/capacity"}
+{"qid": "E311", "text": "industrial production"}
+{"qid": "E313", "text": "inventories"}
+{"qid": "E41", "text": "employment/labour"}
+{"qid": "E411", "text": "unemployment"}
+{"qid": "E51", "text": "trade/reserves"}
+{"qid": "E511", "text": "balance of payments"}
+{"qid": "E512", "text": "merchandise trade"}
+{"qid": "E513", "text": "reserves"}
+{"qid": "E61", "text": "housing starts"}
+{"qid": "E71", "text": "leading indicators"}
+{"qid": "G15", "text": "european community"}
+{"qid": "G151", "text": "ec internal market"}
+{"qid": "G152", "text": "ec corporate policy"}
+{"qid": "G153", "text": "ec agriculture policy"}
+{"qid": "G154", "text": "ec monetary/economic"}
+{"qid": "G155", "text": "ec institutions"}
+{"qid": "G156", "text": "ec environment issues"}
+{"qid": "G157", "text": "ec competition/subsidy"}
+{"qid": "G158", "text": "ec external relations"}
+{"qid": "GCRIM", "text": "crime, law enforcement"}
+{"qid": "GDEF", "text": "defence"}
+{"qid": "GDIP", "text": "international relations"}
+{"qid": "GDIS", "text": "disasters and accidents"}
+{"qid": "GENT", "text": "arts, culture, entertainment"}
+{"qid": "GENV", "text": "environment and natural world"}
+{"qid": "GFAS", "text": "fashion"}
+{"qid": "GHEA", "text": "health"}
+{"qid": "GJOB", "text": "labour issues"}
+{"qid": "GOBIT", "text": "obituaries"}
+{"qid": "GODD", "text": "human interest"}
+{"qid": "GPRO", "text": "biographies, personalities, people"}
+{"qid": "GREL", "text": "religion"}
+{"qid": "GSCI", "text": "science and technology"}
+{"qid": "GSPO", "text": "sports"}
+{"qid": "GTOUR", "text": "travel and tourism"}
+{"qid": "GVIO", "text": "war, civil war"}
+{"qid": "GVOTE", "text": "elections"}
+{"qid": "GWEA", "text": "weather"}
+{"qid": "GWELF", "text": "welfare, social services"}
+{"qid": "M11", "text": "equity markets"}
+{"qid": "M12", "text": "bond markets"}
+{"qid": "M131", "text": "interbank markets"}
+{"qid": "M132", "text": "forex markets"}
+{"qid": "M141", "text": "soft commodities"}
+{"qid": "M142", "text": "metals trading"}
+{"qid": "M143", "text": "energy markets"}

@@ -1,0 +1,11 @@
+{
+  "source": "newreuters:data/newreuters/NewReuters",
+  "split": "topics",
+  "seed": 20260910,
+  "sample": "AK NewReuters5000 (src/run_ir_experiments.py parse_newreuters)",
+  "note": "topic queries before mintkit's --topic-min/max-docs filters; the run's queries.jsonl is final",
+  "documents": 5000,
+  "queries": 89,
+  "judged_relevant_in_sample": 6822,
+  "ak_bm25_proxy_map": 0.44177294480359713
+}

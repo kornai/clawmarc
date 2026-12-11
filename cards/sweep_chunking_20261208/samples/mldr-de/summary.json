@@ -1,0 +1,11 @@
+{
+  "source": "mldr:de",
+  "split": "test",
+  "sample": "qrels:200+1800",
+  "seed": 20260910,
+  "positives": 200,
+  "distractors": 1800,
+  "documents": 2000,
+  "queries": 200,
+  "judged_relevant_in_sample": 200
+}

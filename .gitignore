@@ -25,3 +25,14 @@ data/
 /runs/
 /models/
 /tests/golden/local/
+
+# chunking sweep output (cards/sweep_*/): keep the README and samples, not runs, logs or the lexical store
+/cards/sweep_*/runs/
+/cards/sweep_*/runs_superseded/
+/cards/sweep_*/logs/
+/cards/sweep_*/sweep.log
+/cards/sweep_*/.lexical/
+/cards/sweep_*/.ak_queries/
+
+# pip install -e build output
+/clawmarc_mintkit.egg-info/
