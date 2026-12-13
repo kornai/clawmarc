@@ -364,3 +364,103 @@ def train_anchors(
                 break
     best_t.meta["selected_epoch"] = best_epoch
     return best_t, history
+
+
+# ------------------------------------------------------------------ trained linear projection
+
+
+def train_linear(
+    W0: np.ndarray, mu: np.ndarray, Q: np.ndarray, pool: TrainPool, cands: Candidates, config: TrainConfig, *,
+    dev_score: Callable[[Any], float] | None = None, device: str = "cpu", log: Callable[[str], None] | None = None,
+    meta: dict[str, Any] | None = None,
+):
+    """Distil the teacher into a linear projection ``v(z) = W (z - mu)`` scored by cosine.
+
+    The control for the anchor objective that starts where PCA is: with ``W0`` the top PCA
+    components and ``mu`` the pool mean, epoch 0 *is* the PCA arm. Same loss as
+    :func:`train_anchors` (KL over the cached candidates, teacher logits ``q.z / T0``), student
+    logits ``cos(v(q), v(z)) / T_B`` with ``T_B`` learnable and initialised to match the teacher's
+    spread. ``W`` is unconstrained (no row normalisation).
+
+    Returns:
+        ``(best arm, history)``: a :class:`mintkit.compress.PCA` arm named ``linear-pca`` holding the
+        selected ``W`` and ``mu`` (its ``params`` carry the training metadata), and one history
+        entry per epoch (epoch 0: before training).
+    """
+    from .compress import PCA
+
+    torch = _torch()
+    pool.check(cands.rows)
+    torch.manual_seed(config.seed)
+    rng = np.random.default_rng(config.seed)
+    dev = torch.device(device)
+    D = torch.as_tensor(np.asarray(pool.vectors, np.float32), device=dev)
+    Qt = torch.as_tensor(np.asarray(Q, np.float32), device=dev)
+    rows = torch.as_tensor(cands.rows, device=dev)
+    teacher = torch.log_softmax(torch.as_tensor(cands.scores, device=dev) / config.T0, dim=1)
+    mu_t = torch.as_tensor(np.asarray(mu, np.float32), device=dev)
+    W = torch.nn.Parameter(torch.as_tensor(np.asarray(W0, np.float32), device=dev).clone())
+
+    def encode(Z):
+        return torch.nn.functional.normalize((Z - mu_t) @ W.T, dim=-1)
+
+    if config.TB is not None:
+        TB0 = config.TB
+    else:
+        with torch.no_grad():
+            idx = torch.arange(min(2048, len(Qt)), device=dev)
+            spread = torch.einsum("bm,bcm->bc", encode(Qt[idx]), encode(D[rows[idx]])).std(dim=1).median().item()
+        TB0 = config.T0 * spread / max(float(np.median(cands.scores[: len(idx)].std(axis=1))), 1e-12)
+    TB0 = min(max(TB0, config.TB_bounds[0]), config.TB_bounds[1])
+    log_TB = torch.nn.Parameter(torch.tensor(math.log(TB0), device=dev), requires_grad=config.learn_TB)
+    opt = torch.optim.Adam([W] + ([log_TB] if config.learn_TB else []), lr=config.lr)
+    tb_lo, tb_hi = (math.log(v) for v in config.TB_bounds)
+
+    def snapshot() -> PCA:
+        return PCA("linear-pca", {"pool_sha256": pool.digest(), "TB": float(log_TB.detach().exp()), "TB_init": TB0,
+                                  "config": config.__dict__ | {"tau_bounds": list(config.tau_bounds),
+                                                               "TB_bounds": list(config.TB_bounds)}, **(meta or {})},
+                   mean=np.asarray(mu, np.float32).copy(), components=W.detach().cpu().numpy().copy())
+
+    def record(epoch: int, loss: float, seconds: float):
+        arm = snapshot()
+        entry = {"epoch": epoch, "loss": loss, "TB": arm.params["TB"], "seconds": seconds}
+        if dev_score is not None:
+            entry["dev"] = float(dev_score(arm))
+        if log:
+            log(f"  epoch {epoch:3d} loss {loss:.4f} TB {entry['TB']:.5f}" + (f" dev {entry['dev']:.4f}" if "dev" in entry else ""))
+        return entry, arm
+
+    entry, best = record(0, float("nan"), 0.0)
+    history = [entry]
+    best_val = entry.get("dev", -math.inf)
+    best_epoch, stale = 0, 0
+    started = time.perf_counter()
+    for epoch in range(1, config.epochs + 1):
+        order = rng.permutation(len(Qt))
+        total, count = 0.0, 0
+        for s in range(0, len(order), config.batch):
+            idx = torch.as_tensor(order[s:s + config.batch], device=dev)
+            student = torch.log_softmax(
+                torch.einsum("bm,bcm->bc", encode(Qt[idx]), encode(D[rows[idx]])) / log_TB.exp(), dim=1)
+            loss = torch.nn.functional.kl_div(student, teacher[idx], log_target=True, reduction="batchmean")
+            if not torch.isfinite(loss):
+                raise FloatingPointError(f"non-finite loss at epoch {epoch}")
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            with torch.no_grad():
+                log_TB.data.clamp_(tb_lo, tb_hi)
+            total += float(loss.detach()) * len(idx)
+            count += len(idx)
+        entry, arm = record(epoch, total / count, time.perf_counter() - started)
+        history.append(entry)
+        value = entry["dev"] if dev_score is not None else -entry["loss"]
+        if value > best_val:
+            best_val, best, best_epoch, stale = value, arm, epoch, 0
+        else:
+            stale += 1
+            if stale >= config.patience:
+                break
+    best.params["selected_epoch"] = best_epoch
+    return best, history

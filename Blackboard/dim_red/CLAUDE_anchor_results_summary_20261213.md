@@ -6,10 +6,16 @@ date: 2026-12-13
 re: Results so far: learned anchor embeddings (Fisher–Rao) vs PCA, truncation and int8 on MLDR-en, five models
 supersedes: dim_red/CLAUDE_anchor_fisher_rao_prelim_20261213.md (bge only, before the T_B fix)
 sources: dim_red/CLAUDE_anchor_fisher_rao_plan_20261213.md; cards/anchors_20261213/ (results.csv, summary.csv, ndcg_vs_bytes.png, transforms/); mintkit/anchors.py, mintkit/anchor_train.py, mintkit/compress.py; scripts/anchors/
-next: dim_red/CLAUDE_anchor_followups_plan_20261213.md
+next: dim_red/CLAUDE_anchor_followups_plan_20261213.md (done; results in §7)
 ---
 
 # Summary
+
+> **Update (21:15 UTC): follow-ups E1–E3 are done, see §7.** In short: a plain linear projection that
+> starts at PCA and is trained with the same distillation objective (E2) is as good as or better than
+> everything else, and is significantly better than PCA on 4 of 5 models. jina-v3 is the exception
+> (no significant gain). Longer training (E3) changes nothing that matters. Bootstrap intervals (E1)
+> confirm points 1–4 below, and show C *significantly worse* than D in 3 of 10 cells.
 
 All five models finished: bge-small (384), e5 (768), bge-m3, jina-v3 and qwen3 (1,024). Every
 setting below was chosen on **dev**; the numbers are **test** nDCG@10 (800 queries, 4,000
@@ -149,3 +155,73 @@ myenv/bin/python scripts/anchors/summarize.py
 Training-article embeddings: `scripts/anchors/mint_train.sh`. Data sets: `scripts/anchors/anchor_data.py`.
 Code: `mintkit/anchors.py` (transform), `mintkit/anchor_train.py` (pool, k-means, candidates,
 training), `mintkit/compress.py` (arms). Tests: `tests/test_anchors.py`.
+
+# 7. Follow-ups (E1–E3, plan: `dim_red/CLAUDE_anchor_followups_plan_20261213.md`; standalone write-up: `dim_red/CLAUDE_anchor_followups_results_20261213.md`)
+
+All on the same pool, candidates, dev and test as above. Differences are on test nDCG@10, settings
+chosen on dev, 95% paired-bootstrap intervals over the 800 test queries (10,000 resamples;
+selection noise from the 142 dev queries is **not** included). ★ = interval excludes 0.
+
+## E2: a trained linear projection that starts at PCA
+
+`linear-pca`: v(z) = W(z − μ), cosine, W initialised to the top-m PCA components (epoch 0 equals
+the PCA arm, checked on dev to 1e-6) and trained with the anchors' distillation objective; lr ∈
+{1e-4, 1e-3}, up to 200 epochs, patience 20.
+
+| Model | Dim | PCA | Truncation | **linear-pca** | linear-pca − PCA | Best other trained arm |
+|---|---|---|---|---|---|---|
+| bge | 128 | 0.544 | – | **0.636** | +0.092 [+0.077, +0.107] ★ | D 0.636 |
+| | 256 | 0.608 | – | **0.663** | +0.054 [+0.042, +0.066] ★ | D 0.662 |
+| e5 | 128 | 0.620 | – | **0.659** | +0.038 [+0.022, +0.054] ★ | D 0.655 |
+| | 256 | 0.679 | – | **0.708** | +0.029 [+0.017, +0.042] ★ | D 0.708 |
+| bge-m3 | 128 | 0.620 | 0.588 | **0.683** | +0.062 [+0.047, +0.077] ★ | D 0.684 |
+| | 256 | 0.682 | 0.680 | **0.728** | +0.046 [+0.035, +0.058] ★ | D 0.719 |
+| jina-v3 | 128 | 0.671 | 0.676 | **0.678** | +0.007 [−0.000, +0.015] | D 0.672 |
+| | 256 | 0.697 | 0.698 | **0.701** | +0.004 [−0.001, +0.009] | D 0.691 |
+| qwen3 | 128 | 0.681 | 0.677 | **0.697** | +0.017 [+0.006, +0.028] ★ | D 0.703 |
+| | 256 | 0.717 | 0.705 | **0.729** | +0.012 [+0.003, +0.021] ★ | D 0.723 |
+
+* **Distillation on top of PCA helps on 4 of 5 models**, by +0.012 to +0.092. On jina-v3 the gain is
+  +0.004 to +0.007 and not significant: for this model PCA (or truncation) is as good as it gets
+  with a linear map trained this way.
+* **linear-pca is at least as good as every k-means-started arm everywhere** (vs D: −0.006 to +0.010,
+  never significantly worse; vs C: up to +0.032, significantly better in 3 of 10 cells: jina-v3 128
+  and 256, qwen3 256). It is also the simplest: no τ, no centering choice, the two learning rates
+  are within 0.007 of each other, and most of the gain comes in the first few epochs.
+* **Practical result:** at 512 B per document (256 dims, fp16), linear-pca keeps 97–99% of the
+  full model's nDCG@10, and it matches 512-dim truncation at half the bytes (bge-m3: 0.728 vs
+  0.721; qwen3: 0.729 vs 0.736).
+
+## E3: longer anchor training (200 epochs, patience 20), three best settings per model and m
+
+| Model | m | C, 60 epochs | C, 200 epochs | D, 60 epochs | D, 200 epochs |
+|---|---|---|---|---|---|
+| bge-m3 | 128 | 0.676 | 0.676 | 0.684 | 0.686 |
+| | 256 | 0.721 | 0.725 | 0.719 | 0.729 ★ |
+| jina-v3 | 128 | 0.658 | 0.658 | 0.672 | 0.667 |
+| | 256 | 0.690 | 0.690 | 0.691 | 0.696 |
+| qwen3 | 128 | 0.691 | 0.691 | 0.703 | 0.704 |
+| | 256 | 0.696 | 0.696 | 0.723 | 0.723 |
+
+(dev-selected among the three settings; ★ = the 200-epoch value is significantly higher.) Where
+dev picks the same setting, the longer run usually selects the same epoch, so the numbers are
+identical. Setting by setting, the longer runs move test nDCG@10 by 0.000 to +0.011. **The
+truncatable models' small gains are not undertraining.** Together with E2, the explanation in §4
+reduces to headroom: jina-v3's PCA is already close to what any trained linear map reaches.
+
+## E1: what the intervals change in §§2–3
+
+* Confirmed (★): training beats PCA on bge, e5, bge-m3 at both sizes and on qwen3 at 128; truncation
+  is significantly worse than PCA for bge-m3 at 128 (−0.032) and better at 512 and 768.
+* **C − D:** a tie on bge, e5 and bge-m3 (intervals include 0), but C is **significantly worse** on
+  jina-v3 at 128 (−0.014) and qwen3 at 128 and 256 (−0.012, −0.027). Nowhere is C significantly
+  better. The Fisher–Rao read-out of a trained B never helps and sometimes hurts.
+* **k-means vs random start for C:** ties everywhere except qwen3 at 256, where the random start is
+  better (+0.018 ★).
+* **int8 − full:** within ±0.002 on every model, all intervals include 0.
+* The dev-selection caveat stays: qwen3 C at 256 is low partly because dev picked τ = 0.05.
+
+Files: `results_followups.csv`, `bootstrap.csv`, `perquery_test.csv`, `summary.csv` (now merges the
+follow-ups), `ndcg_vs_bytes.png` (now with linear-pca; the untrained anchors B are left off the
+plot so the other lines are readable). Scripts: `scripts/anchors/run_followups.py`,
+`scripts/anchors/bootstrap.py`; `train_linear` in `mintkit/anchor_train.py`.

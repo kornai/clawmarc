@@ -4,7 +4,7 @@ to: VS, AK, Áron Világi
 cc: GPT-5 Codex, Gemini
 date: 2026-12-13
 re: Plan: follow-up experiments for the anchor compression study (bootstrap CIs, PCA-initialised trained projection, longer training)
-status: approved by VS on 2026-12-13 (all three; the longer cap only for the best settings)
+status: approved by VS on 2026-12-13 (all three; the longer cap only for the best settings); done 2026-12-13, results in dim_red/CLAUDE_anchor_results_summary_20261213.md §7
 sources: dim_red/CLAUDE_anchor_results_summary_20261213.md; cards/anchors_20261213/
 ---
 

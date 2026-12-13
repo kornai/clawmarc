@@ -9,6 +9,7 @@ from mintkit.compress import PCA, Full, Int8, Linear, Truncate
 torch = pytest.importorskip("torch")
 from mintkit.anchor_train import (  # noqa: E402
     TrainConfig, TrainPool, build_candidates, random_anchors, spherical_kmeans, train_anchors,
+    train_linear,
 )
 
 
@@ -152,3 +153,42 @@ def test_training_works_at_large_tau(rng):
     assert t.meta["TB_init"] < 0.002
     assert hist[-1]["loss"] < hist[1]["loss"]
     assert max(h["dev"] for h in hist[1:]) > hist[0]["dev"]
+
+
+def _clustered(rng, n=32, docs_n=2000, queries_n=300):
+    centers = unit(rng, 40, n)
+    docs = centers[rng.integers(0, 40, docs_n)] + 0.3 * rng.standard_normal((docs_n, n)).astype(np.float32)
+    docs /= np.linalg.norm(docs, axis=1, keepdims=True)
+    queries = docs[:queries_n] + 0.2 * rng.standard_normal((queries_n, n)).astype(np.float32)
+    queries /= np.linalg.norm(queries, axis=1, keepdims=True)
+    return docs, queries
+
+
+def test_linear_starts_at_pca(rng):
+    docs, queries = _clustered(rng)
+    pool = TrainPool(docs, [str(i) for i in range(len(docs))])
+    cands = build_candidates(queries, pool, n_top=4, n_hard=12, hard_depth=50, n_random=16)
+    pca = PCA.fit(docs, 8)
+    arm, hist = train_linear(pca.components, pca.mean, queries, pool, cands, TrainConfig(epochs=0))
+    assert arm.name == "linear-pca" and arm.params["selected_epoch"] == 0 and len(hist) == 1
+    np.testing.assert_array_equal(arm.docs(docs), pca.docs(docs))
+    np.testing.assert_array_equal(arm.queries(queries), pca.queries(queries))
+
+
+def test_linear_training_improves_on_pca(rng):
+    docs, queries = _clustered(rng)
+    pool = TrainPool(docs, [str(i) for i in range(len(docs))])
+    cands = build_candidates(queries, pool, n_top=4, n_hard=12, hard_depth=50, n_random=16)
+    true_top = np.argsort(-(queries @ docs.T), axis=1)[:, :10]
+
+    def recall(arm):
+        got = np.argsort(-(arm.queries(queries) @ arm.docs(docs).T), axis=1)[:, :10]
+        return np.mean([len(set(a) & set(b)) / 10 for a, b in zip(got, true_top)])
+
+    pca = PCA.fit(docs, 6)
+    arm, hist = train_linear(pca.components, pca.mean, queries, pool, cands,
+                             TrainConfig(epochs=15, patience=15, lr=1e-2), dev_score=recall)
+    assert hist[0]["dev"] == pytest.approx(recall(pca))
+    assert hist[-1]["loss"] < hist[1]["loss"]
+    assert recall(arm) > recall(pca)
+    assert arm.params["selected_epoch"] > 0

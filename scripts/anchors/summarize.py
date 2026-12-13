@@ -5,7 +5,7 @@ and its **test** metrics are reported; test results never select anything. Write
 ``OUT/summary.csv`` and ``OUT/ndcg_vs_bytes.png`` (one panel per model: test nDCG@10 against
 bytes per document, log scale; the full-dimension vector as a dashed reference line).
 
-Usage: summarize.py [--results OUT/results.csv] [--mode heldout]
+Usage: summarize.py [--results OUT/results.csv] [--followups OUT/results_followups.csv] [--mode heldout]
 """
 
 from __future__ import annotations
@@ -25,11 +25,12 @@ ARMS = [
     ("trunc", "Truncation (first d dims)", "#257de0", "o"),
     ("pca", "PCA", "#f47230", "s"),
     ("anchor", "Anchors, KL-trained (C)", "#00b894", "D"),
-    ("anchor-kmeans", "Anchors, k-means only (B)", "#f2a600", "v"),
+    # slot 4 (anchor-kmeans, B, untrained) is left off the plot: at 0.18-0.40 it squashes the axis
     ("linear-euclid", "Linear control (D)", "#ee7fac", "^"),
     ("int8", "int8, full dim", "#008a17", "P"),
+    ("linear-pca", "Linear, PCA start, trained (E2)", "#6a4ce2", "X"),
 ]
-SUMMARY_FIELDS = ("model", "arm", "dim", "bytes_per_doc", "tau", "centered", "init", "dev_nDCG@10", "test_nDCG@10",
+SUMMARY_FIELDS = ("model", "arm", "dim", "bytes_per_doc", "tau", "centered", "init", "lr", "dev_nDCG@10", "test_nDCG@10",
                   "test_MRR@10", "test_R@1", "test_R@10", "test_R@100", "test_overlap@10", "test_overlap@100",
                   "dev_queries", "test_queries", "settings_tried", "selected_epoch")
 
@@ -37,7 +38,7 @@ SUMMARY_FIELDS = ("model", "arm", "dim", "bytes_per_doc", "tau", "centered", "in
 def summarize(rows: list[dict]) -> list[dict]:
     groups = defaultdict(dict)  # (model, arm, dim) -> setting -> {split: row}
     for r in rows:
-        setting = (r["tau"], r["centered"], r["init"])
+        setting = (r["tau"], r["centered"], r["init"], r.get("lr") or "")
         groups[(r["model"], r["arm"], int(r["dim"]))].setdefault(setting, {})[r["split"]] = r
     out = []
     for (model, arm, dim), settings in groups.items():
@@ -48,7 +49,7 @@ def summarize(rows: list[dict]) -> list[dict]:
         dev, test = best["dev"], best["test"]
         out.append({
             "model": model, "arm": arm, "dim": dim, "bytes_per_doc": int(test["bytes_per_doc"]),
-            "tau": setting[0], "centered": setting[1], "init": setting[2],
+            "tau": setting[0], "centered": setting[1], "init": setting[2], "lr": setting[3],
             "dev_nDCG@10": dev["nDCG@10"], **{f"test_{k}": test[k] for k in
                                               ("nDCG@10", "MRR@10", "R@1", "R@10", "R@100", "overlap@10", "overlap@100")},
             "dev_queries": dev["queries"], "test_queries": test["queries"], "settings_tried": len(complete),
@@ -102,10 +103,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--results", type=Path, default=ANCHORS / "results.csv")
     parser.add_argument("--mode", default="heldout")
+    parser.add_argument("--followups", type=Path, default=ANCHORS / "results_followups.csv",
+                        help="merged in if it exists (E2/E3 arms)")
     parser.add_argument("--out", type=Path, default=ANCHORS)
     args = parser.parse_args()
     with args.results.open(newline="") as stream:
         rows = [r for r in csv.DictReader(stream) if r["mode"] == args.mode]
+    if args.followups and args.followups.is_file():
+        with args.followups.open(newline="") as stream:
+            rows += [r for r in csv.DictReader(stream) if r["mode"] == args.mode]
     summary = summarize(rows)
     with (args.out / "summary.csv").open("w", newline="") as stream:
         writer = csv.DictWriter(stream, SUMMARY_FIELDS, extrasaction="ignore")
