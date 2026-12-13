@@ -1,0 +1,42 @@
+{
+  "dataset": "mldr-de",
+  "queries": 10,
+  "model": "gemini:gemini-2.5-flash",
+  "prompt": "gen_rephrase_original@28983c88",
+  "before": {
+    "content_overlap": 0.614,
+    "bm25_hit1": 0.6,
+    "bm25_hit10": 0.7,
+    "bm25_mrr": 0.624,
+    "e5_hit1": 0.5,
+    "e5_hit10": 0.6,
+    "e5_mrr": 0.532
+  },
+  "after": {
+    "content_overlap": 0.211,
+    "bm25_hit1": 0.0,
+    "bm25_hit10": 0.2,
+    "bm25_mrr": 0.056,
+    "e5_hit1": 0.2,
+    "e5_hit10": 0.4,
+    "e5_mrr": 0.258
+  },
+  "usage": {
+    "cached_calls": 10,
+    "calls": 9,
+    "input_tokens": 2096,
+    "output_tokens": 292,
+    "thinking_tokens": 0
+  },
+  "prompt_second": "gen_rephrase_second@d27477e2",
+  "second_pass_queries": 9,
+  "after2": {
+    "content_overlap": 0.147,
+    "bm25_hit1": 0.0,
+    "bm25_hit10": 0.2,
+    "bm25_mrr": 0.051,
+    "e5_hit1": 0.2,
+    "e5_hit10": 0.4,
+    "e5_mrr": 0.313
+  }
+}

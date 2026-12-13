@@ -1,0 +1,16 @@
+{
+  "slug": "geo-countries",
+  "topic": "geography \u203a continents and regions, countries",
+  "column": "topic",
+  "value": "2::2::geography::continents_and_regions_countries",
+  "source": "mldr:en",
+  "split": "test+dev",
+  "seed": 20261212,
+  "topic_articles": 23961,
+  "queries": 108,
+  "test": 89,
+  "dev": 19,
+  "positives": 108,
+  "distractors": 1892,
+  "documents": 2000
+}

@@ -1,0 +1,6 @@
+Translate this English search question into $lang_name, the way a $lang_name speaker would naturally ask it. Keep its meaning and level of detail; use everyday words, not the legal terminology of EU acts, unless the English question uses such terms. Do not add names, numbers or references.
+
+[QUESTION]
+$query
+
+Return JSON: {"query": the $lang_name question}

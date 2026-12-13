@@ -1,0 +1,11 @@
+{
+  "dataset": "people-leaders",
+  "topic": "people \u203a leaders and politicians",
+  "documents": 2000,
+  "positives": 110,
+  "distractors": 1890,
+  "pool": 3200,
+  "pool_in_topic_sample_omitted": 30,
+  "pool_seed": 20261212,
+  "pool_source": "cards/sweep_chunking_20261208/samples/mldr-en"
+}

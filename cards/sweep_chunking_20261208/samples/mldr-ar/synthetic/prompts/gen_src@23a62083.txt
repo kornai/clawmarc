@@ -1,0 +1,22 @@
+You write search queries for an information-retrieval test collection built from $lang_name Wikipedia articles.
+
+Below is one PASSAGE of an article, with the text just before and after it for context.
+
+[context before]
+$before
+
+[PASSAGE]
+$passage
+
+[context after]
+$after
+
+Write one question in $lang_name that:
+- is answered by the PASSAGE itself, not only by the context around it;
+- someone who has never seen this article might type into a search engine;
+- makes sense on its own: it names what it is about (no "this article", "the passage", "he", "it" without a referent);
+- is one sentence of at most 25 words;
+- does not copy more than 4 consecutive words from the passage.
+Write it naturally, the way such questions are usually phrased; do not avoid the passage's words on purpose.
+$feedback
+Return JSON: {"query": the question, "answer": the short answer, taken from the passage}

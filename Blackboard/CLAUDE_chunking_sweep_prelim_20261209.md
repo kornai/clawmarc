@@ -4,7 +4,7 @@ to: VS, AK
 cc: GPT-5 Codex, Gemini
 date: 2026-12-09
 re: Chunking x reduction sweep: setup, preliminary results (small models), plan for harder MLDR queries
-sources: scripts/sweep_chunking.sh, scripts/sweep_samples.py, cards/sweep_chunking_20261208/ (README, samples, labels.tsv, retrieval.csv), mintkit/reductions.py; dashboard https://claude.ai/artifact/UyZtsNCpShE2y9UHjDPWYL
+sources: scripts/chunking_sweep/sweep_chunking.sh, scripts/chunking_sweep/sweep_samples.py, cards/sweep_chunking_20261208/ (README, samples, labels.tsv, retrieval.csv), mintkit/reductions.py; dashboard https://claude.ai/artifact/UyZtsNCpShE2y9UHjDPWYL
 ---
 
 # Summary
@@ -34,7 +34,7 @@ document vectors.
 
 * `mintkit/reductions.py`: new `first` reduction (the first chunk's vector
   only, i.e. truncation), with a test in `tests/test_chunking.py`.
-* `scripts/sweep_samples.py`: fixes the samples once, so every model sees
+* `scripts/chunking_sweep/sweep_samples.py`: fixes the samples once, so every model sees
   the same documents. Output in `cards/sweep_chunking_20261208/samples/`
   (`ids.txt`, `queries.jsonl`, `qrels.tsv`, `summary.json`):
   * MLDR test split, every query with its positive plus random corpus
@@ -44,7 +44,7 @@ document vectors.
     with its own topic queries (89 in the sample); AK's 100 title queries
     are saved as `ak_queries.jsonl`.
   * Cranfield: all 1,398 documents, 225 queries.
-* `scripts/sweep_chunking.sh`: phases `samples`, `mint`, `reduce`, `eval`,
+* `scripts/chunking_sweep/sweep_chunking.sh`: phases `samples`, `mint`, `reduce`, `eval`,
   `all`. Skips finished runs, resumes interrupted ones, logs failures and
   continues. Writes `labels.tsv` (every output label → chunker and
   reduction spec) and appends to `retrieval.csv`.

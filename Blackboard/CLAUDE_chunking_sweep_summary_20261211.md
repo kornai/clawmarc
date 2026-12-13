@@ -4,7 +4,7 @@ to: VS, AK
 cc: GPT-5 Codex, Gemini
 date: 2026-12-11
 re: Chunking x reduction sweep: final results (7 models, 5 collections)
-sources: cards/sweep_chunking_20261208/ (README, samples, labels.tsv, retrieval.csv, metrics_full.csv, ak_metrics.csv), scripts/sweep_chunking.sh, scripts/sweep_samples.py, scripts/sweep_metrics.py, scripts/sweep_ak_metrics.py, notebooks/mldr_query_passage.ipynb; dashboard https://claude.ai/artifact/UyZtsNCpShE2y9UHjDPWYL
+sources: cards/sweep_chunking_20261208/ (README, samples, labels.tsv, retrieval.csv, metrics_full.csv, ak_metrics.csv), scripts/chunking_sweep/sweep_chunking.sh, scripts/chunking_sweep/sweep_samples.py, scripts/analysis/sweep_metrics.py, scripts/chunking_sweep/sweep_ak_metrics.py, notebooks/mldr_query_passage.ipynb; dashboard https://claude.ai/artifact/UyZtsNCpShE2y9UHjDPWYL
 supersedes: sections 3–4 of CLAUDE_chunking_sweep_prelim_20261209.md (preliminary, small models only)
 ---
 
@@ -56,7 +56,7 @@ supersedes: sections 3–4 of CLAUDE_chunking_sweep_prelim_20261209.md (prelimin
   evaluated, no failures. 2026-12-08 14:02 to 2026-12-10 19:21 UTC on one
   RTX 4060 Ti; 50.3 h of minting; 72 GB of runs (gitignored).
 * **Metrics**: mintkit eval (nDCG@10, MRR@10, R@10, R@100) plus
-  `scripts/sweep_metrics.py` (MAP over the full ranking, P@10, R@100,
+  `scripts/analysis/sweep_metrics.py` (MAP over the full ranking, P@10, R@100,
   Hit@1), checked against mintkit eval (nDCG, R@100 and MRR agree within
   0.002 for 97% of outputs, at most 0.006 otherwise, all bge-small).
 
@@ -231,8 +231,8 @@ relevance, which is lenient enough that even mBERT reaches 0.45.
   reduction); `retrieval.csv` (mintkit eval); `metrics_full.csv` (MAP,
   P@10, R@100, Hit@1); `ak_metrics.csv` (AK's metrics); `runs/` (72 GB,
   gitignored).
-* `scripts/sweep_chunking.sh`, `scripts/sweep_samples.py`,
-  `scripts/sweep_metrics.py`, `scripts/sweep_ak_metrics.py`.
+* `scripts/chunking_sweep/sweep_chunking.sh`, `scripts/chunking_sweep/sweep_samples.py`,
+  `scripts/analysis/sweep_metrics.py`, `scripts/chunking_sweep/sweep_ak_metrics.py`.
 * `notebooks/mldr_query_passage.ipynb`: MLDR query → passage, position and
   length analysis.
 * Dashboard (snapshot of these results):

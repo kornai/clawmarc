@@ -1,0 +1,15 @@
+You check a search question for a test collection of EU legislation.
+
+[QUESTION]
+$query
+
+[ACT; beginning of the document, may be cut]
+$excerpt
+
+Decide:
+- "answerable": true if this act, as a whole, answers the QUESTION: its purpose, decision, requirements or main effect are what the question asks about. False if the act only touches the topic or the question asks about something it does not settle.
+- "self_contained": true if the QUESTION can be understood without seeing the act.
+- "language": the ISO 639-1 code of the language the QUESTION is written in.
+- "reason": one short sentence.
+
+Return JSON: {"answerable": bool, "self_contained": bool, "language": str, "reason": str}

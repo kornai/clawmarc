@@ -1,0 +1,16 @@
+{
+  "slug": "people-musicians",
+  "topic": "people \u203a musicians",
+  "column": "topic",
+  "value": "0::5::people::musicians",
+  "source": "mldr:en",
+  "split": "test+dev",
+  "seed": 20261212,
+  "topic_articles": 17657,
+  "queries": 56,
+  "test": 47,
+  "dev": 9,
+  "positives": 56,
+  "distractors": 1944,
+  "documents": 2000
+}

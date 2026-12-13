@@ -1,0 +1,38 @@
+{
+  "set": "para",
+  "dataset": "mldr-en",
+  "targets": 12,
+  "kept": 11,
+  "rejected": {
+    "no kept src query": 1
+  },
+  "regenerated": 1,
+  "with_extra_relevant": 1,
+  "generator": "gemini:gemini-3.8-flash",
+  "judge": "gemini:gemini-3.5-flash",
+  "prompts": [
+    "gen_para@6f4547a0",
+    "gen_src@23a62083",
+    "judge_answer@6f94151c",
+    "judge_candidates@ecb1e291"
+  ],
+  "usage_this_run": {
+    "generator": {
+      "cached_calls": 24,
+      "calls": 2,
+      "input_tokens": 1199,
+      "output_tokens": 132,
+      "thinking_tokens": 0
+    },
+    "judge": {
+      "calls": 70,
+      "input_tokens": 125231,
+      "output_tokens": 10295,
+      "thinking_tokens": 1290
+    }
+  },
+  "limit": 12,
+  "max_overlap": 0.3,
+  "para_bm25_gate": false,
+  "pool": 10
+}

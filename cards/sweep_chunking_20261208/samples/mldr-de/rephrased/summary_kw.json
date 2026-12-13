@@ -1,0 +1,79 @@
+{
+  "dataset": "mldr-de",
+  "queries": 10,
+  "kept": 8,
+  "rejected": {
+    "guessable": 1,
+    "meaning": 1
+  },
+  "attempts": {
+    "1": 5,
+    "2": 3,
+    "3": 2
+  },
+  "natural_kept": 8,
+  "generator": "gemini:gemini-2.5-flash",
+  "judge": "gemini:gemini-2.5-flash",
+  "prompts": [
+    "gen_rephrase_kw@a2ccec98",
+    "guess_referents@c0f09aaf",
+    "judge_same_meaning@1b50cc03"
+  ],
+  "k": 15,
+  "kept_original": {
+    "queries": 8,
+    "content_overlap": 0.589,
+    "bm25_hit1": 0.625,
+    "bm25_hit10": 0.625,
+    "bm25_mrr": 0.634,
+    "e5_hit1": 0.5,
+    "e5_hit10": 0.625,
+    "e5_mrr": 0.54
+  },
+  "kept_rewrite": {
+    "queries": 8,
+    "content_overlap": 0.294,
+    "bm25_hit1": 0.125,
+    "bm25_hit10": 0.25,
+    "bm25_mrr": 0.172,
+    "e5_hit1": 0.125,
+    "e5_hit10": 0.375,
+    "e5_mrr": 0.199
+  },
+  "all_original": {
+    "queries": 10,
+    "content_overlap": 0.614,
+    "bm25_hit1": 0.6,
+    "bm25_hit10": 0.7,
+    "bm25_mrr": 0.624,
+    "e5_hit1": 0.5,
+    "e5_hit10": 0.6,
+    "e5_mrr": 0.532
+  },
+  "all_last_attempt": {
+    "queries": 10,
+    "content_overlap": 0.335,
+    "bm25_hit1": 0.2,
+    "bm25_hit10": 0.4,
+    "bm25_mrr": 0.263,
+    "e5_hit1": 0.2,
+    "e5_hit10": 0.4,
+    "e5_mrr": 0.26
+  },
+  "usage": {
+    "generator": {
+      "cached_calls": 10,
+      "calls": 7,
+      "input_tokens": 2076,
+      "output_tokens": 227,
+      "thinking_tokens": 0
+    },
+    "judge": {
+      "cached_calls": 10,
+      "calls": 24,
+      "input_tokens": 9168,
+      "output_tokens": 1563,
+      "thinking_tokens": 0
+    }
+  }
+}

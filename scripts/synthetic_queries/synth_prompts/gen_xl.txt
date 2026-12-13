@@ -1,0 +1,6 @@
+Translate this $src_lang_name search question into English. Translate faithfully: keep its meaning and level of detail, do not add names, numbers or terms that are not in the question, and do not explain anything. Write it as a natural English question.
+
+[QUESTION]
+$query
+
+Return JSON: {"query": the English question}

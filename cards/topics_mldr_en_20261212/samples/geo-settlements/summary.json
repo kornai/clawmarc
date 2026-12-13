@@ -1,0 +1,16 @@
+{
+  "slug": "geo-settlements",
+  "topic": "geography \u203a human settlements",
+  "column": "topic",
+  "value": "2::5::geography::human_settlements",
+  "source": "mldr:en",
+  "split": "test+dev",
+  "seed": 20261212,
+  "topic_articles": 27357,
+  "queries": 98,
+  "test": 83,
+  "dev": 15,
+  "positives": 98,
+  "distractors": 1902,
+  "documents": 2000
+}

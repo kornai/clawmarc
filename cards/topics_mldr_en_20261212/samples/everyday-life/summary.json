@@ -1,0 +1,16 @@
+{
+  "slug": "everyday-life",
+  "topic": "everyday life",
+  "column": "main_topic",
+  "value": "everyday_life",
+  "source": "mldr:en",
+  "split": "test+dev",
+  "seed": 20261212,
+  "topic_articles": 15138,
+  "queries": 69,
+  "test": 54,
+  "dev": 15,
+  "positives": 69,
+  "distractors": 1931,
+  "documents": 2000
+}

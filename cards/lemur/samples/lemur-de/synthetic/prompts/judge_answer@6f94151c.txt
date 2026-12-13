@@ -1,0 +1,15 @@
+You check a search question for an information-retrieval test collection.
+
+[QUESTION]
+$query
+
+[TEXT; the passage under test is marked >>> ... <<<]
+$context
+
+Decide:
+- "answerable": true if the marked passage itself contains the information that answers the QUESTION (fully, or the key fact asked for), even if worded differently; false if the answer is only in the surrounding text, only partly there, or not there.
+- "self_contained": true if the QUESTION can be understood without seeing the text (it names what it is about; no unresolved "this", "he", "the passage").
+- "language": the ISO 639-1 code of the language the QUESTION is written in.
+- "reason": one short sentence.
+
+Return JSON: {"answerable": bool, "self_contained": bool, "language": str, "reason": str}

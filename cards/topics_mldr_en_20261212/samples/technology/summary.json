@@ -1,0 +1,16 @@
+{
+  "slug": "technology",
+  "topic": "technology",
+  "column": "main_topic",
+  "value": "technology",
+  "source": "mldr:en",
+  "split": "test+dev",
+  "seed": 20261212,
+  "topic_articles": 12526,
+  "queries": 85,
+  "test": 59,
+  "dev": 26,
+  "positives": 85,
+  "distractors": 1915,
+  "documents": 2000
+}

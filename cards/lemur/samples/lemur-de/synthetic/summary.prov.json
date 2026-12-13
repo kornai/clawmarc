@@ -1,0 +1,35 @@
+{
+  "set": "prov",
+  "dataset": "lemur-de",
+  "targets": 9,
+  "kept": 9,
+  "rejected": {},
+  "regenerated": 0,
+  "with_extra_relevant": 2,
+  "generator": "gemini:gemini-3.8-flash",
+  "judge": "gemini:gemini-3.5-flash",
+  "prompts": [
+    "gen_act@6e3c24c8",
+    "gen_prov@ee19f9a5",
+    "gen_tr@2a176374",
+    "judge_answer@6f94151c",
+    "judge_answer_doc@e893e3e2",
+    "judge_candidates@ecb1e291"
+  ],
+  "usage_this_run": {
+    "generator": {
+      "cached_calls": 38
+    },
+    "judge": {
+      "cached_calls": 92,
+      "calls": 18,
+      "input_tokens": 28330,
+      "output_tokens": 2446,
+      "thinking_tokens": 974
+    }
+  },
+  "limit": 9,
+  "max_overlap": 0.3,
+  "para_bm25_gate": false,
+  "pool": 20
+}

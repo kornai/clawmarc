@@ -1,0 +1,11 @@
+{
+  "dataset": "science",
+  "topic": "science",
+  "documents": 2000,
+  "positives": 57,
+  "distractors": 1943,
+  "pool": 3200,
+  "pool_in_topic_sample_omitted": 29,
+  "pool_seed": 20261212,
+  "pool_source": "cards/sweep_chunking_20261208/samples/mldr-en"
+}

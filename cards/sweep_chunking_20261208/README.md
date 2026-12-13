@@ -1,6 +1,6 @@
 # Chunking × reduction sweep (2026-12-08)
 
-Produced by `scripts/sweep_chunking.sh` (phases `samples`, `mint`, `reduce`, `eval`, or `all`).
+Produced by `scripts/chunking_sweep/sweep_chunking.sh` (phases `samples`, `mint`, `reduce`, `eval`, or `all`).
 
 ## Contents
 

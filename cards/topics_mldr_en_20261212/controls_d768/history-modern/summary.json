@@ -1,0 +1,11 @@
+{
+  "dataset": "history-modern",
+  "topic": "history \u203a modern history",
+  "documents": 2000,
+  "positives": 103,
+  "distractors": 1897,
+  "pool": 3200,
+  "pool_in_topic_sample_omitted": 21,
+  "pool_seed": 20261212,
+  "pool_source": "cards/sweep_chunking_20261208/samples/mldr-en"
+}

@@ -1,0 +1,23 @@
+You write search queries for a test collection of EU environmental legislation (EUR-Lex). The people searching are not lawyers.
+
+Below is one PASSAGE of a legal act, with the act's header and the text around the passage.
+
+[header of the act]
+$header
+
+[context before]
+$before
+
+[PASSAGE]
+$passage
+
+[context after]
+$after
+
+Imagine you are $persona. Write one question in $lang_name that you would type into a search engine and that the PASSAGE answers: one concrete obligation, limit, deadline, condition, procedure or exemption stated in it.
+- Use everyday language: describe the situation you are in or the thing you want to know, not legal terms of art.
+- It must make sense without seeing the act, and be specific enough that this passage, not EU law in general, answers it.
+- Do NOT mention act numbers, dates or years, article or annex numbers, or the act's title, and do not quote the act (no more than 4 consecutive words from it).
+- One sentence of at most 30 words.
+$feedback
+Return JSON: {"query": the question, "answer": the short answer, taken from the passage}

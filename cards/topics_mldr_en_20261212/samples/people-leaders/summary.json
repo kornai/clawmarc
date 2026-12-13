@@ -1,0 +1,16 @@
+{
+  "slug": "people-leaders",
+  "topic": "people \u203a leaders and politicians",
+  "column": "topic",
+  "value": "0::0::people::leaders_and_politicians",
+  "source": "mldr:en",
+  "split": "test+dev",
+  "seed": 20261212,
+  "topic_articles": 18510,
+  "queries": 110,
+  "test": 86,
+  "dev": 24,
+  "positives": 110,
+  "distractors": 1890,
+  "documents": 2000
+}

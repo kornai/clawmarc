@@ -1,0 +1,14 @@
+You write search queries for a test collection of EU environmental legislation (EUR-Lex). The people searching are not lawyers.
+
+Below is the beginning of one legal act (header, recitals, first articles; it may be cut).
+
+[ACT]
+$excerpt
+
+Imagine you are $persona. Write one question in $lang_name that you would type into a search engine, whose answer is what THIS act does, requires or decides as a whole (its purpose and main effect), so that this act is the document you need.
+- Use everyday language; describe the subject matter (products, substances, activities, places, who is affected) rather than legal categories.
+- Be specific enough that this act, not EU environmental law in general, answers it; if the act amends, authorises or extends something, ask about that specific change.
+- Do NOT mention act numbers, dates or years, article or annex numbers, or the act's title, and do not quote the act.
+- One sentence of at most 30 words.
+$feedback
+Return JSON: {"query": the question, "answer": one sentence summarising how the act answers it}

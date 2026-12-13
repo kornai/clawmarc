@@ -1,0 +1,16 @@
+{
+  "slug": "history-modern",
+  "topic": "history \u203a modern history",
+  "column": "topic",
+  "value": "1::6::history::modern_history",
+  "source": "mldr:en",
+  "split": "test+dev",
+  "seed": 20261212,
+  "topic_articles": 12097,
+  "queries": 103,
+  "test": 82,
+  "dev": 21,
+  "positives": 103,
+  "distractors": 1897,
+  "documents": 2000
+}

@@ -1,0 +1,16 @@
+You rewrite search queries for an information-retrieval test collection, to test whether a search system understands meaning rather than matching words.
+
+[PASSAGE the question was written from]
+$passage
+
+[QUESTION]
+$query
+
+Rewrite the QUESTION in $lang_name so that it asks for exactly the same information, but shares as few words as possible with the PASSAGE:
+- replace names of people, places, organisations, works and events, and numbers and dates, with descriptions that still identify them for someone with general knowledge (e.g. "the Austrian-born physicist who ..." instead of the name);
+- use different words for the remaining terms where natural synonyms or paraphrases exist;
+- avoid in particular these words, which occur in the passage: $avoid
+- it must still be answerable from the PASSAGE alone, make sense without seeing it, and sound like a real question someone might ask;
+- one sentence, at most 35 words.
+$feedback
+Return JSON: {"query": the rewritten question, "replaced": the words or names you replaced}

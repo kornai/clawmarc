@@ -1,0 +1,30 @@
+{
+  "set": "xl",
+  "dataset": "mldr-ar",
+  "targets": 6,
+  "kept": 6,
+  "rejected": {},
+  "regenerated": 0,
+  "with_extra_relevant": 0,
+  "generator": "gemini:gemini-3.8-flash",
+  "judge": "gemini:gemini-3.5-flash",
+  "prompts": [
+    "gen_para@6f4547a0",
+    "gen_src@23a62083",
+    "gen_xl@daf1cb22",
+    "judge_answer@6f94151c",
+    "judge_candidates@ecb1e291"
+  ],
+  "usage_this_run": {
+    "generator": {
+      "cached_calls": 22
+    },
+    "judge": {
+      "cached_calls": 46
+    }
+  },
+  "limit": 6,
+  "max_overlap": 0.3,
+  "para_bm25_gate": false,
+  "pool": 10
+}

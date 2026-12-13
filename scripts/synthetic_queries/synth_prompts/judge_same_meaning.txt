@@ -1,0 +1,20 @@
+You check a rewritten search question for an information-retrieval test collection. The rewrite was not allowed to use certain words (often names), so it replaces them with descriptions. That is expected; roundabout, riddle-like descriptions are allowed.
+
+[ORIGINAL]
+$original
+
+[REWRITE]
+$rewrite
+
+[GUESSES]
+Another reader saw only the REWRITE (not the ORIGINAL) and guessed what its descriptions refer to:
+$guesses
+
+Decide:
+- "replaced": one entry for every specific name or term of the ORIGINAL (person, place, organisation, work, event, product, technical term) that the REWRITE does not keep word for word. "term" is the ORIGINAL's wording; "guess" is what the GUESSES say the corresponding description refers to ("none" if no guess covers it, or if the REWRITE dropped it); "correct" is true only if that guess names the same thing as the term (a different person, place or work is false, even if related; "none" or "unknown" is false). Plain synonyms of ordinary words (e.g. "maneuver" for "move") are not listed.
+- "same_meaning": true if, reading the descriptions as the things they point to, the REWRITE asks for the same information as the ORIGINAL: not broader, narrower or different.
+- "adds_information": true if the REWRITE adds facts, names, numbers or details that change or narrow what is asked. Descriptive details used only to identify something the ORIGINAL names (e.g. "the Polish-German Marxist writer" for Rosa Luxemburg) do NOT count as added information.
+- "natural": true if it reads like a question a person might ask (riddle-like is allowed; this is only recorded).
+- "reason": one short sentence.
+
+Return JSON: {"replaced": [{"term": str, "guess": str, "correct": bool}], "same_meaning": bool, "adds_information": bool, "natural": bool, "reason": str}

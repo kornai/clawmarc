@@ -4,7 +4,7 @@ to: VS, AK
 cc: GPT-5 Codex, Gemini
 date: 2026-12-10
 re: Plan: synthetic query sets for MLDR (known source passages, controlled position and length) and for LEMUR (plain-language questions over EU law)
-sources: notebooks/mldr_query_passage.ipynb, cards/sweep_chunking_20261208/ (samples, runs, metrics_full.csv), scripts/sweep_metrics.py; https://huggingface.co/datasets/G4KMU/LEMUR (arXiv:2602.09570); extends section 5 of CLAUDE_chunking_sweep_prelim_20261209.md
+sources: notebooks/mldr_query_passage.ipynb, cards/sweep_chunking_20261208/ (samples, runs, metrics_full.csv), scripts/analysis/sweep_metrics.py; https://huggingface.co/datasets/G4KMU/LEMUR (arXiv:2602.09570); extends section 5 of CLAUDE_chunking_sweep_prelim_20261209.md
 ---
 
 # Summary
@@ -133,7 +133,7 @@ for BM25 and TF-IDF:
 * two extra methods computed from stored vectors: best-chunk scoring, and
   BM25 + dense rank fusion (RRF).
 
-Short-term this is `scripts/sweep_metrics.py --query-set NAME`: encode the
+Short-term this is `scripts/analysis/sweep_metrics.py --query-set NAME`: encode the
 set's queries per model (cached per set, as `sweep_ak_metrics.py` does)
 and score the stored vectors. Longer-term, the `mintkit eval --queries
 --qrels --tag` option from the previous note, so the results live in the
@@ -160,9 +160,9 @@ Questions the sets should answer:
   numbers, regeneration count;
 * `prompts/`: the generation and judge prompts, versioned.
 
-Scripts: `scripts/synth_targets.py` (deterministic target and passage
-selection, no LLM), `scripts/synth_queries.py` (generation, validation,
-qrels), `scripts/sweep_metrics.py --query-set` (evaluation).
+Scripts: `scripts/synthetic_queries/synth_targets.py` (deterministic target and passage
+selection, no LLM), `scripts/synthetic_queries/synth_queries.py` (generation, validation,
+qrels), `scripts/analysis/sweep_metrics.py --query-set` (evaluation).
 
 # 6. Order of work
 
@@ -199,6 +199,10 @@ tokens in total with regenerations; the pilot gives the real number.
   The stratified targets make this unnecessary for the new sets.
 
 # 8. LEMUR: plain-language questions over EU environmental law
+
+> **Superseded (2026-12-12)** by `CLAUDE_lemur_synthetic_queries_plan_20261212.md`: questions that
+> single out one act among its nearest neighbours, written in English and translated into all 7
+> parallel languages, from the operative part only. Kept below for the record.
 
 **The dataset.** LEMUR (`G4KMU/LEMUR`, MIT licence; Baba Ahmadi et al.,
 EACL 2026 SRW, arXiv:2602.09570) holds EUR-Lex acts of directory 15.10
@@ -294,7 +298,7 @@ in de and hu would decide.
 3. Full English set, then the other six languages (per-language or
    translated, from the pilot).
 4. Mint all 7 languages with the sweep's chunkers and reductions
-   (`scripts/sweep_chunking.sh` with LEMUR datasets added) and evaluate.
+   (`scripts/chunking_sweep/sweep_chunking.sh` with LEMUR datasets added) and evaluate.
 
 **Open, in addition to section 7:** per-language or translated queries;
 whether provision-level queries are worth their validation cost here;

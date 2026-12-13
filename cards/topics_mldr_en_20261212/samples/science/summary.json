@@ -1,0 +1,16 @@
+{
+  "slug": "science",
+  "topic": "science",
+  "column": "main_topic",
+  "value": "science",
+  "source": "mldr:en",
+  "split": "test+dev",
+  "seed": 20261212,
+  "topic_articles": 11125,
+  "queries": 57,
+  "test": 44,
+  "dev": 13,
+  "positives": 57,
+  "distractors": 1943,
+  "documents": 2000
+}

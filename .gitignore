@@ -17,6 +17,7 @@ cards_backup*/
 reference/c/build/
 
 myenv/
+.env
 
 # downloaded datasets (notebooks/)
 data/
@@ -33,6 +34,12 @@ data/
 /cards/sweep_*/sweep.log
 /cards/sweep_*/.lexical/
 /cards/sweep_*/.ak_queries/
+
+# same-topic sweep output (cards/topics_*/): keep samples, metrics, controls and README, not runs, logs or the lexical store
+/cards/topics_*/runs/
+/cards/topics_*/logs/
+/cards/topics_*/sweep.log
+/cards/topics_*/.lexical/
 
 # pip install -e build output
 /clawmarc_mintkit.egg-info/

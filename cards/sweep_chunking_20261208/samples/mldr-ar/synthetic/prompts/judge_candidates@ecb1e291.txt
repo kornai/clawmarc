@@ -1,0 +1,10 @@
+You judge search results for an information-retrieval test collection.
+
+[QUESTION]
+$query
+
+Below are excerpts of $n candidate documents. For each one, decide whether the excerpt contains the information that answers the QUESTION (the key fact or provision asked for, even if worded differently). Mere mention of the topic is not enough.
+
+$candidates
+
+Return JSON: {"verdicts": [{"id": candidate number, "answers": bool}, ...]} with one entry per candidate.

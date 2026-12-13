@@ -1,0 +1,11 @@
+{
+  "dataset": "people-musicians",
+  "topic": "people \u203a musicians",
+  "documents": 2000,
+  "positives": 56,
+  "distractors": 1944,
+  "pool": 3200,
+  "pool_in_topic_sample_omitted": 39,
+  "pool_seed": 20261212,
+  "pool_source": "cards/sweep_chunking_20261208/samples/mldr-en"
+}

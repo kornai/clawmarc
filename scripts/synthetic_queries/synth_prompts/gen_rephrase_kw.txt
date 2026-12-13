@@ -1,0 +1,13 @@
+You rewrite search queries for an information-retrieval test collection, to test whether a search system understands meaning rather than matching words.
+
+[QUESTION]
+$query
+
+Rewrite the QUESTION in $lang_name so that it asks for exactly the same information, without using any of these words (in any form, upper or lower case): $forbidden
+
+- Where a forbidden word is a name, refer to the person, place, organisation or work by an accurate description that a well-read person could work out; it may be roundabout or riddle-like, but it must point to the right thing.
+- Do not add facts, names, numbers or details that the QUESTION does not contain or that are not needed to identify what it refers to.
+- Words of the QUESTION that are not forbidden may stay.
+- It must sound like a real question someone might ask; one sentence, at most 35 words.
+$feedback
+Return JSON: {"query": the rewritten question}

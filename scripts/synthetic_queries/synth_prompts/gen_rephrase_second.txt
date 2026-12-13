@@ -1,0 +1,18 @@
+You rewrite search queries for an information-retrieval test collection, to test whether a search system understands meaning rather than matching words.
+
+[ORIGINAL QUESTION]
+$original
+
+[FIRST REWRITE]
+$query
+
+The first rewrite still shares these words with the document that answers the question: $avoid
+
+Rewrite it once more in $lang_name:
+- it must ask for exactly the same information as the ORIGINAL QUESTION;
+- replace each of the shared words above with a synonym, a paraphrase or a description; if a word has no natural replacement, rephrase the part of the question around it;
+- do not add facts, names, numbers or details that the ORIGINAL QUESTION does not contain;
+- it must sound like a real question someone might ask, not a riddle;
+- one sentence, at most 35 words.
+
+Return JSON: {"query": the rewritten question}

@@ -1,0 +1,8 @@
+Here is a search question. Some names in it were replaced with descriptions, possibly roundabout or riddle-like.
+
+[QUESTION]
+$rewrite
+
+For each description in the QUESTION that stands for a specific person, place, organisation, work, event or thing, write down what you think it refers to (a concrete name). If you cannot tell, say "unknown". Ignore plain words that are not descriptions of something specific.
+
+Return JSON: {"guesses": [{"description": str, "guess": str}]}

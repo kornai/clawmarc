@@ -1,0 +1,11 @@
+{
+  "dataset": "geo-settlements",
+  "topic": "geography \u203a human settlements",
+  "documents": 2000,
+  "positives": 98,
+  "distractors": 1902,
+  "pool": 3200,
+  "pool_in_topic_sample_omitted": 35,
+  "pool_seed": 20261212,
+  "pool_source": "cards/sweep_chunking_20261208/samples/mldr-en"
+}
