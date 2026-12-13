@@ -47,6 +47,6 @@ data/
 # anchor experiment output (cards/anchors_*/): keep sets, results, summary, plot and README; not runs, caches, transforms or logs
 /cards/anchors_*/runs/
 /cards/anchors_*/cache/
-/cards/anchors_*/transforms/
+/cards/anchors_*/transforms*/
 /cards/anchors_*/logs/
 /cards/anchors_*/sets/corpus_ids.txt

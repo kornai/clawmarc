@@ -9,6 +9,8 @@ sources: dim_red/CLAUDE_anchor_fisher_rao_plan_20261213.md; cards/anchors_202612
 
 # Summary
 
+> **Superseded** by `dim_red/CLAUDE_anchor_results_summary_20261213.md` (all five models, after the student-temperature fix). Kept for the record.
+
 **Preliminary: one model only.** This note covers **bge-small** (n = 384), the only model whose grid
 has finished. Four more are running: e5, bge-m3, jina-v3 and qwen3. The tables will be
 updated when they finish.

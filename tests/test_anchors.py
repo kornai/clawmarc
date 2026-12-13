@@ -129,3 +129,26 @@ def test_dotted_names_do_not_collide(tmp_path, rng):
     b.save(tmp_path / "m_tau0.1_random")
     assert np.array_equal(AnchorTransform.load(tmp_path / "m_tau0.1_kmeans").B, a.B)
     assert np.array_equal(AnchorTransform.load(tmp_path / "m_tau0.1_random").B, b.B)
+
+
+def test_training_works_at_large_tau(rng):
+    """At large tau the student scores bunch up; T_B must go below the old 0.002 floor and training must still help."""
+    n, m = 32, 16
+    centers = unit(rng, 40, n)
+    docs = centers[rng.integers(0, 40, 2000)] + 0.3 * rng.standard_normal((2000, n)).astype(np.float32)
+    docs /= np.linalg.norm(docs, axis=1, keepdims=True)
+    queries = docs[:300] + 0.2 * rng.standard_normal((300, n)).astype(np.float32)
+    queries /= np.linalg.norm(queries, axis=1, keepdims=True)
+    pool = TrainPool(docs, [str(i) for i in range(2000)])
+    cands = build_candidates(queries, pool, n_top=4, n_hard=12, hard_depth=50, n_random=16)
+    true_top = np.argsort(-(queries @ docs.T), axis=1)[:, :10]
+
+    def recall(t):
+        got = np.argsort(-(t(queries) @ t(docs).T), axis=1)[:, :10]
+        return np.mean([len(set(a) & set(b)) / 10 for a, b in zip(got, true_top)])
+
+    t, hist = train_anchors(random_anchors(m, n, seed=3), queries, pool, cands,
+                            TrainConfig(tau=1.0, epochs=6, patience=10, lr=1e-2), dev_score=recall)
+    assert t.meta["TB_init"] < 0.002
+    assert hist[-1]["loss"] < hist[1]["loss"]
+    assert max(h["dev"] for h in hist[1:]) > hist[0]["dev"]

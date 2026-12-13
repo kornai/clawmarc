@@ -208,9 +208,12 @@ class TrainConfig:
     tau_bounds: tuple[float, float] = (0.01, 1.0)
     centered: bool = False
     T0: float = 0.05          # teacher temperature (cosine scores)
-    TB: float = 0.05          # student temperature, initial value
+    TB: float | None = None   # student temperature, initial value; None: matched to the data (see train_anchors)
     learn_TB: bool = True
-    TB_bounds: tuple[float, float] = (0.002, 1.0)
+    # Lower bound far below what any tau needs: at large tau the <c(q), c(z)> scores of a query's
+    # candidates differ by ~1e-3, so T_B must reach ~1e-4. (Until 2026-12-13 the floor was 0.002,
+    # which stopped training at tau >= 0.2.)
+    TB_bounds: tuple[float, float] = (1e-6, 1.0)
     lr: float = 1e-3
     batch: int = 64
     epochs: int = 30
@@ -238,6 +241,25 @@ def diagnostics(transform: AnchorTransform, Z: np.ndarray) -> dict[str, float]:
         "effective_anchors": float(np.exp(-(mean_p * np.log(mean_p + 1e-30)).sum())),
         "max_anchor_cos": float(cos.max()), "finite": bool(np.isfinite(p).all()),
     }
+
+
+def initial_TB(Qt, D, rows, B0, mu_t, config: TrainConfig, teacher_scores: np.ndarray, sample: int = 2048) -> float:
+    """Initial student temperature that gives the student logits the teacher's spread.
+
+    ``T0 * median_q std(student scores) / median_q std(teacher scores)`` over the candidates of up
+    to ``sample`` training queries, with the initial anchors. Without it T_B would have to travel
+    from a fixed start (log-space steps of about ``lr`` per Adam step) to ~1e-4 at large tau, which
+    takes longer than early stopping allows.
+    """
+    torch = _torch()
+    idx = torch.arange(min(sample, len(Qt)), device=Qt.device)
+    with torch.no_grad():
+        B = torch.as_tensor(np.asarray(B0, np.float32), device=Qt.device)
+        cq = _c(torch, Qt[idx], B, mu_t, config.tau)
+        cd = _c(torch, D[rows[idx]], B, mu_t, config.tau)
+        student = torch.einsum("bm,bcm->bc", cq, cd).std(dim=1).median().item()
+    teacher = float(np.median(teacher_scores[: len(idx)].std(axis=1)))
+    return config.T0 * student / max(teacher, 1e-12)
 
 
 def train_anchors(
@@ -274,7 +296,9 @@ def train_anchors(
     mu_t = torch.as_tensor(mu, device=dev) if (config.centered and mu is not None) else None
     B = torch.nn.Parameter(torch.as_tensor(np.asarray(B0, np.float32), device=dev).clone())
     log_tau = torch.nn.Parameter(torch.tensor(math.log(config.tau), device=dev), requires_grad=config.learn_tau)
-    log_TB = torch.nn.Parameter(torch.tensor(math.log(config.TB), device=dev), requires_grad=config.learn_TB)
+    TB0 = config.TB if config.TB is not None else initial_TB(Qt, D, rows, B0, mu_t, config, cands.scores)
+    TB0 = min(max(TB0, config.TB_bounds[0]), config.TB_bounds[1])
+    log_TB = torch.nn.Parameter(torch.tensor(math.log(TB0), device=dev), requires_grad=config.learn_TB)
     params = [B] + [p for p in (log_tau, log_TB) if p.requires_grad]
     opt = torch.optim.Adam(params, lr=config.lr)
     tau_lo, tau_hi = (math.log(v) for v in config.tau_bounds)
@@ -285,7 +309,7 @@ def train_anchors(
         return AnchorTransform(
             B=B.detach().cpu().numpy().copy(), tau=float(log_tau.detach().exp()),
             mu=None if mu_t is None else mu_t.cpu().numpy().copy(),
-            meta={**(meta or {}), "pool_sha256": pool.digest(), "config": config.__dict__ | {"tau_bounds": list(config.tau_bounds), "TB_bounds": list(config.TB_bounds)}, "TB": float(log_TB.detach().exp())},
+            meta={**(meta or {}), "pool_sha256": pool.digest(), "config": config.__dict__ | {"tau_bounds": list(config.tau_bounds), "TB_bounds": list(config.TB_bounds)}, "TB": float(log_TB.detach().exp()), "TB_init": TB0},
         )
 
     def record(epoch: int, loss: float, seconds: float) -> dict[str, Any]:
