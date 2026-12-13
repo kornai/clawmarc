@@ -172,7 +172,7 @@ an 11-query pilot) are needed to test position properly.
 # 4. Consequences
 
 * **Chunk setting per model** (also for the anchor experiments in
-  `CLAUDE_anchor_fisher_rao_plan_20261213.md`): 512 for jina-v3 and qwen3.
+  `dim_red/CLAUDE_anchor_fisher_rao_plan_20261213.md`): 512 for jina-v3 and qwen3.
   For bge-m3, either 512 or 8k; 8k is better by about 0.01, and 8k with
   `max` was its best MLDR-en setting in the sweep.
 * **8k is not the default for long-context models.** A larger window helps

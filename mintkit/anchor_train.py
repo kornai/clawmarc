@@ -1,0 +1,342 @@
+"""Training of anchor matrices for :class:`mintkit.anchors.AnchorTransform` (offline, torch).
+
+Pipeline (Áron Világi's proposal, as planned in
+``Blackboard/dim_red/CLAUDE_anchor_fisher_rao_plan_20261213.md``):
+
+1. :class:`TrainPool`: the document ids training may touch; test and dev relevant documents
+   are excluded, and every stage asserts that it reads only from the pool.
+2. :func:`spherical_kmeans`: initial anchors (k-means++ seeding, cosine assignment, renormalised
+   centroids). A random-normalised initialisation is kept as a control.
+3. :func:`build_candidates`: for each training query, the teacher's top documents, hard negatives
+   from the teacher's ranks just below, and random negatives, all from the pool.
+4. :func:`train_anchors`: distillation. The loss is ``KL(teacher || student)`` over each query's
+   candidates, with teacher logits ``q.z / T0`` and student logits ``<c(q), c(z)> / T_B``.
+   Adam; rows of ``B`` renormalised after every step; ``tau`` and ``T_B`` optionally learnable;
+   model selection by a caller-supplied dev score (early stopping with patience).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from .anchors import AnchorTransform
+
+
+# --------------------------------------------------------------------------------------- pool
+
+
+@dataclass
+class TrainPool:
+    """The documents training may use: vectors (rows), their ids, and the excluded ids.
+
+    Construction fails if an excluded id is in the pool. :meth:`check` asserts that a set of ids
+    (k-means input, candidates, ...) is inside the pool.
+    """
+    vectors: np.ndarray
+    ids: list[str]
+    excluded: frozenset[str] = frozenset()
+    _index: dict[str, int] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if len(self.ids) != len(self.vectors):
+            raise ValueError("pool ids and vectors differ in length")
+        if len(set(self.ids)) != len(self.ids):
+            raise ValueError("pool ids repeat")
+        leaked = self.excluded.intersection(self.ids)
+        if leaked:
+            raise ValueError(f"{len(leaked)} excluded ids in the training pool, e.g. {sorted(leaked)[0]}")
+        self._index = {doc: row for row, doc in enumerate(self.ids)}
+
+    def __len__(self) -> int:
+        return len(self.ids)
+
+    def rows(self, ids: Sequence[str]) -> np.ndarray:
+        return np.array([self._index[doc] for doc in ids], dtype=np.int64)
+
+    def check(self, rows: np.ndarray) -> None:
+        """Assert that pool row indices are valid and none points at an excluded id."""
+        rows = np.asarray(rows)
+        if rows.size and (rows.min() < 0 or rows.max() >= len(self.ids)):
+            raise AssertionError("row index outside the training pool")
+        if self.excluded:
+            used = {self.ids[i] for i in np.unique(rows)}
+            if used & self.excluded:
+                raise AssertionError("excluded id used in training")
+
+    def digest(self) -> str:
+        return hashlib.sha256("\n".join(sorted(self.ids)).encode()).hexdigest()
+
+
+# ------------------------------------------------------------------------------------ helpers
+
+
+def _torch():
+    import torch
+    return torch
+
+
+def pick_device(min_free_mb: int = 3000) -> str:
+    """``cuda`` if a GPU with at least ``min_free_mb`` free memory exists, else ``cpu`` (the GPU is shared)."""
+    torch = _torch()
+    if torch.cuda.is_available():
+        free, _ = torch.cuda.mem_get_info()
+        if free >= min_free_mb * 2**20:
+            return "cuda"
+    return "cpu"
+
+
+# ------------------------------------------------------------------------------------ k-means
+
+
+def spherical_kmeans(
+    X: np.ndarray, k: int, *, iters: int = 50, seed: int = 42, device: str = "cpu", tol: float = 1e-6,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Spherical k-means: cosine assignment, centroids renormalised after every update.
+
+    Seeding is k-means++ on the cosine distance ``1 - cos``. Empty clusters are re-seeded with the
+    point farthest from its centroid.
+
+    Returns:
+        ``(centroids (k, n) float32 unit rows, info)`` with the objective (mean cosine to the
+        assigned centroid), iterations and cluster sizes.
+    """
+    torch = _torch()
+    gen = torch.Generator(device="cpu").manual_seed(seed)
+    x = torch.nn.functional.normalize(torch.as_tensor(np.asarray(X, np.float32), device=device), dim=1)
+    n = len(x)
+    if k > n:
+        raise ValueError(f"k={k} > {n} points")
+    first = int(torch.randint(n, (1,), generator=gen))
+    centers = [x[first]]
+    dist = (1 - x @ x[first]).clamp_min(0)
+    for _ in range(1, k):
+        probs = (dist / dist.sum()).cpu() if float(dist.sum()) > 0 else torch.full((n,), 1 / n)
+        nxt = int(torch.multinomial(probs, 1, generator=gen))
+        centers.append(x[nxt])
+        dist = torch.minimum(dist, (1 - x @ x[nxt]).clamp_min(0))
+    C = torch.stack(centers)
+    prev = -math.inf
+    for it in range(1, iters + 1):
+        sims = x @ C.T
+        best, assign = sims.max(dim=1)
+        objective = float(best.mean())
+        sums = torch.zeros_like(C).index_add_(0, assign, x)
+        counts = torch.bincount(assign, minlength=k)
+        for empty in torch.nonzero(counts == 0).flatten().tolist():
+            far = int(best.argmin())
+            sums[empty] = x[far]
+            best[far] = 2.0
+        C = torch.nn.functional.normalize(sums, dim=1)
+        if objective - prev < tol:
+            break
+        prev = objective
+    sizes = torch.bincount((x @ C.T).argmax(dim=1), minlength=k)
+    return C.cpu().numpy(), {
+        "objective": objective, "iterations": it, "min_size": int(sizes.min()), "max_size": int(sizes.max()),
+        "empty": int((sizes == 0).sum()),
+    }
+
+
+def random_anchors(m: int, n: int, seed: int = 42) -> np.ndarray:
+    """Random unit rows: the control for the k-means initialisation."""
+    rng = np.random.default_rng(seed)
+    B = rng.standard_normal((m, n)).astype(np.float32)
+    return B / np.linalg.norm(B, axis=1, keepdims=True)
+
+
+# --------------------------------------------------------------------------------- candidates
+
+
+@dataclass
+class Candidates:
+    """Per training query: candidate pool rows and the teacher scores ``q.z`` for them."""
+    rows: np.ndarray    # (queries, c) int64 pool rows
+    scores: np.ndarray  # (queries, c) float32 teacher cosine
+    kinds: dict[str, int]
+
+    def save(self, path) -> None:
+        np.savez(path, rows=self.rows, scores=self.scores, **{f"kind_{k}": v for k, v in self.kinds.items()})
+
+    @classmethod
+    def load(cls, path) -> Candidates:
+        with np.load(path) as data:
+            kinds = {k[5:]: int(data[k]) for k in data.files if k.startswith("kind_")}
+            return cls(data["rows"], data["scores"], kinds)
+
+
+def build_candidates(
+    Q: np.ndarray, pool: TrainPool, *, n_top: int = 8, n_hard: int = 24, hard_depth: int = 100,
+    n_random: int = 32, seed: int = 42, device: str = "cpu", batch: int = 1024,
+) -> Candidates:
+    """Teacher candidate sets from the pool: ``n_top`` best, ``n_hard`` sampled from teacher ranks
+    ``n_top+1 .. hard_depth``, ``n_random`` sampled uniformly from the rest of the pool."""
+    torch = _torch()
+    rng = np.random.default_rng(seed)
+    D = torch.as_tensor(np.asarray(pool.vectors, np.float32), device=device)
+    total = n_top + n_hard + n_random
+    rows = np.empty((len(Q), total), dtype=np.int64)
+    for start in range(0, len(Q), batch):
+        q = torch.as_tensor(np.asarray(Q[start:start + batch], np.float32), device=device)
+        ranked = (q @ D.T).topk(hard_depth, dim=1).indices.cpu().numpy()
+        for i, order in enumerate(ranked):
+            hard = rng.choice(order[n_top:], size=n_hard, replace=False)
+            taken = set(order.tolist())
+            rand = []
+            while len(rand) < n_random:
+                draw = rng.integers(0, len(pool), size=2 * n_random)
+                rand.extend(int(d) for d in draw if d not in taken and not taken.add(int(d)))
+            rows[start + i] = np.concatenate([order[:n_top], hard, np.array(rand[:n_random])])
+    pool.check(rows)
+    scores = np.einsum("qn,qcn->qc", np.asarray(Q, np.float32), np.asarray(pool.vectors, np.float32)[rows])
+    return Candidates(rows, scores.astype(np.float32), {"top": n_top, "hard": n_hard, "random": n_random})
+
+
+# ----------------------------------------------------------------------------------- training
+
+
+@dataclass
+class TrainConfig:
+    tau: float = 0.1
+    learn_tau: bool = False
+    tau_bounds: tuple[float, float] = (0.01, 1.0)
+    centered: bool = False
+    T0: float = 0.05          # teacher temperature (cosine scores)
+    TB: float = 0.05          # student temperature, initial value
+    learn_TB: bool = True
+    TB_bounds: tuple[float, float] = (0.002, 1.0)
+    lr: float = 1e-3
+    batch: int = 64
+    epochs: int = 30
+    patience: int = 5
+    seed: int = 42
+
+
+def _c(torch, Z, B, mu, tau):
+    if mu is not None:
+        Z = Z - mu
+    return torch.exp(0.5 * torch.log_softmax(Z @ B.T / tau, dim=-1))
+
+
+def diagnostics(transform: AnchorTransform, Z: np.ndarray) -> dict[str, float]:
+    """Entropy of p(z) relative to log m, effective anchors exp(H(mean p)), anchor cosines, NaN check."""
+    logp = transform.log_probs(np.asarray(Z, np.float32))
+    p = np.exp(logp)
+    H = -(p * logp).sum(axis=1) / math.log(transform.m)
+    mean_p = p.mean(axis=0)
+    B = transform.B.astype(np.float32)
+    cos = B @ B.T
+    np.fill_diagonal(cos, -1)
+    return {
+        "entropy_mean": float(H.mean()), "entropy_min": float(H.min()), "entropy_max": float(H.max()),
+        "effective_anchors": float(np.exp(-(mean_p * np.log(mean_p + 1e-30)).sum())),
+        "max_anchor_cos": float(cos.max()), "finite": bool(np.isfinite(p).all()),
+    }
+
+
+def train_anchors(
+    B0: np.ndarray, Q: np.ndarray, pool: TrainPool, cands: Candidates, config: TrainConfig, *,
+    mu: np.ndarray | None = None, dev_score: Callable[[AnchorTransform], float] | None = None,
+    diag_rows: np.ndarray | None = None, device: str = "cpu", log: Callable[[str], None] | None = None,
+    meta: dict[str, Any] | None = None,
+) -> tuple[AnchorTransform, list[dict[str, Any]]]:
+    """Distil the teacher's candidate distributions into anchor matrix ``B``.
+
+    Args:
+        B0: Initial anchors ``(m, n)``.
+        Q: Training query vectors, aligned with ``cands.rows``.
+        pool: The training pool (candidates index into it).
+        cands: Candidate rows and teacher scores.
+        config: Hyperparameters.
+        mu: Centering vector (used when ``config.centered``).
+        dev_score: Higher-is-better selection score for a transform (dev nDCG@10); evaluated after
+            every epoch and before training. Without it, training loss selects.
+        diag_rows: Pool rows for the per-epoch diagnostics.
+
+    Returns:
+        ``(best transform, history)``; the history has one entry per epoch (epoch 0: before training).
+    """
+    torch = _torch()
+    pool.check(cands.rows)
+    torch.manual_seed(config.seed)
+    rng = np.random.default_rng(config.seed)
+    dev = torch.device(device)
+    D = torch.as_tensor(np.asarray(pool.vectors, np.float32), device=dev)
+    Qt = torch.as_tensor(np.asarray(Q, np.float32), device=dev)
+    rows = torch.as_tensor(cands.rows, device=dev)
+    teacher = torch.log_softmax(torch.as_tensor(cands.scores, device=dev) / config.T0, dim=1)
+    mu_t = torch.as_tensor(mu, device=dev) if (config.centered and mu is not None) else None
+    B = torch.nn.Parameter(torch.as_tensor(np.asarray(B0, np.float32), device=dev).clone())
+    log_tau = torch.nn.Parameter(torch.tensor(math.log(config.tau), device=dev), requires_grad=config.learn_tau)
+    log_TB = torch.nn.Parameter(torch.tensor(math.log(config.TB), device=dev), requires_grad=config.learn_TB)
+    params = [B] + [p for p in (log_tau, log_TB) if p.requires_grad]
+    opt = torch.optim.Adam(params, lr=config.lr)
+    tau_lo, tau_hi = (math.log(v) for v in config.tau_bounds)
+    tb_lo, tb_hi = (math.log(v) for v in config.TB_bounds)
+    diag_Z = None if diag_rows is None else np.asarray(pool.vectors, np.float32)[diag_rows]
+
+    def snapshot() -> AnchorTransform:
+        return AnchorTransform(
+            B=B.detach().cpu().numpy().copy(), tau=float(log_tau.detach().exp()),
+            mu=None if mu_t is None else mu_t.cpu().numpy().copy(),
+            meta={**(meta or {}), "pool_sha256": pool.digest(), "config": config.__dict__ | {"tau_bounds": list(config.tau_bounds), "TB_bounds": list(config.TB_bounds)}, "TB": float(log_TB.detach().exp())},
+        )
+
+    def record(epoch: int, loss: float, seconds: float) -> dict[str, Any]:
+        t = snapshot()
+        entry = {"epoch": epoch, "loss": loss, "tau": t.tau, "TB": float(log_TB.detach().exp()), "seconds": seconds}
+        if dev_score is not None:
+            entry["dev"] = float(dev_score(t))
+        if diag_Z is not None:
+            entry.update(diagnostics(t, diag_Z))
+        if log:
+            log("  epoch {epoch:2d} loss {loss:.4f} tau {tau:.4f} TB {TB:.4f}".format(**entry)
+                + (f" dev {entry['dev']:.4f}" if "dev" in entry else "")
+                + (f" H {entry['entropy_mean']:.3f} eff {entry['effective_anchors']:.1f}" if "entropy_mean" in entry else ""))
+        return entry, t
+
+    history = []
+    entry, best_t = record(0, float("nan"), 0.0)
+    history.append(entry)
+    key = "dev" if dev_score is not None else None
+    best_val = entry.get("dev", -math.inf)
+    best_epoch, stale = 0, 0
+    started = time.perf_counter()
+    for epoch in range(1, config.epochs + 1):
+        order = rng.permutation(len(Qt))
+        total, count = 0.0, 0
+        for s in range(0, len(order), config.batch):
+            idx = torch.as_tensor(order[s:s + config.batch], device=dev)
+            tau = log_tau.exp()
+            cq = _c(torch, Qt[idx], B, mu_t, tau)                      # (b, m)
+            cd = _c(torch, D[rows[idx]], B, mu_t, tau)                 # (b, c, m)
+            student = torch.log_softmax(torch.einsum("bm,bcm->bc", cq, cd) / log_TB.exp(), dim=1)
+            loss = torch.nn.functional.kl_div(student, teacher[idx], log_target=True, reduction="batchmean")
+            if not torch.isfinite(loss):
+                raise FloatingPointError(f"non-finite loss at epoch {epoch}")
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            with torch.no_grad():
+                B.data = torch.nn.functional.normalize(B.data, dim=1)
+                log_tau.data.clamp_(tau_lo, tau_hi)
+                log_TB.data.clamp_(tb_lo, tb_hi)
+            total += float(loss.detach()) * len(idx)
+            count += len(idx)
+        entry, t = record(epoch, total / count, time.perf_counter() - started)
+        history.append(entry)
+        value = entry["dev"] if key else -entry["loss"]
+        if value > best_val:
+            best_val, best_t, best_epoch, stale = value, t, epoch, 0
+        else:
+            stale += 1
+            if stale >= config.patience:
+                break
+    best_t.meta["selected_epoch"] = best_epoch
+    return best_t, history
