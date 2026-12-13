@@ -13,12 +13,34 @@ REPO_ID = "Shitao/MLDR"
 SPLITS = ("train", "dev", "test")
 
 
+def _parts(split: str) -> list[str]:
+    """Split a ``+``-joined MLDR split into its parts, validating each.
+
+    Args:
+        split: A split name such as ``test``, or a combination such as ``test+dev``.
+
+    Returns:
+        The part names, in order.
+
+    Raises:
+        ValueError: For an unknown or repeated part.
+    """
+    parts = split.split("+")
+    if any(part not in SPLITS for part in parts) or len(set(parts)) != len(parts):
+        raise ValueError(f"Unknown MLDR split {split!r}")
+    return parts
+
+
 class MLDRSource(Source):
     """MLDR (Multilingual Long-Document Retrieval) for one language.
 
     In ``corpus`` mode the documents are the whole language corpus. In
     ``positives`` mode they are the positive passages of one split, each
     yielded once; the source then only supports that split.
+
+    In corpus mode the split may also join several splits with ``+``, such
+    as ``test+dev``: their queries and judgments together, in that order.
+    Query ids must be unique across the joined splits.
 
     Files are looked up as ``<root>/mldr-v1.0-<lang>/<name>.jsonl.gz`` (or
     ``.jsonl``) and downloaded from the Hub when missing.
@@ -35,7 +57,8 @@ class MLDRSource(Source):
             root: The directory holding the ``mldr-v1.0-<lang>`` directories
                 (or one such directory itself).
             split: The split whose positives are the documents in
-                ``positives`` mode.
+                ``positives`` mode; in corpus mode also a ``+``-joined
+                combination such as ``test+dev``, offered by :meth:`splits`.
             mode: ``corpus`` or ``positives``.
             revision: A Hub revision to download missing files from. After a
                 download it is replaced by the resolved snapshot commit.
@@ -45,10 +68,11 @@ class MLDRSource(Source):
         """
         if not re.fullmatch(r"[a-z]{2,3}", language):
             raise ValueError(f"Invalid MLDR language code {language!r}")
-        if split not in SPLITS:
-            raise ValueError(f"Unknown MLDR split {split!r}")
         if mode not in {"corpus", "positives"}:
             raise ValueError(f"Unknown MLDR mode {mode!r}")
+        _parts(split)
+        if mode == "positives" and "+" in split:
+            raise ValueError(f"MLDR positives mode takes one split, not {split!r}")
         self.name = f"mldr:{language}"
         self.language = language
         self.mode = mode
@@ -102,17 +126,28 @@ class MLDRSource(Source):
         """Read a split's queries and positive judgments, once per split.
 
         Args:
-            split: ``train``, ``dev`` or ``test``.
+            split: ``train``, ``dev`` or ``test``, or a ``+``-joined
+                combination such as ``test+dev``.
 
         Returns:
-            The queries in file order and the judgments, where each query's
-            positive passages have grade 1.
+            The queries in file order (split by split for a combination) and
+            the judgments, where each query's positive passages have grade 1.
 
         Raises:
-            ValueError: For an unknown split.
+            ValueError: For an unknown split, or a query id that occurs in
+                more than one of the joined splits.
         """
-        if split not in SPLITS:
-            raise ValueError(f"Unknown MLDR split {split!r}")
+        parts = _parts(split)
+        if len(parts) > 1 and split not in self._judgments:
+            queries, qrels = [], {}
+            for part in parts:
+                part_queries, part_qrels = self._split_data(part)
+                repeated = qrels.keys() & part_qrels.keys()
+                if repeated:
+                    raise ValueError(f"MLDR {split}: query ids repeat across splits, e.g. {sorted(repeated)[0]!r}")
+                queries.extend(part_queries)
+                qrels.update(part_qrels)
+            self._judgments[split] = queries, qrels
         if split not in self._judgments:
             queries = []
             qrels: Qrels = {}
@@ -146,15 +181,16 @@ class MLDRSource(Source):
         """List the query splits.
 
         Returns:
-            ``train``, ``dev`` and ``test``.
+            ``train``, ``dev`` and ``test``, plus the configured split if it
+            is a ``+``-joined combination.
         """
-        return list(SPLITS)
+        return list(SPLITS) + ([self.split] if "+" in self.split else [])
 
     def queries(self, split: str) -> list[Query]:
         """Return the queries of a split.
 
         Args:
-            split: ``train``, ``dev`` or ``test``.
+            split: ``train``, ``dev``, ``test`` or a combination such as ``test+dev``.
 
         Returns:
             The split's queries.
@@ -165,7 +201,7 @@ class MLDRSource(Source):
         """Return the positive judgments of a split.
 
         Args:
-            split: ``train``, ``dev`` or ``test``.
+            split: ``train``, ``dev``, ``test`` or a combination such as ``test+dev``.
 
         Returns:
             Judgments as ``{qid: {doc_id: 1}}``.

@@ -141,3 +141,34 @@ def test_msmarco_adapter_reads_the_registered_passage_splits(monkeypatch):
     selection = select(source, "first:1", split="dev/small")
     assert [doc.doc_id for doc in selection.iter_docs()] == ["d1"]
     assert selection.qrels == {"q1": {"d1": 2}}
+
+
+def _mldr_split(directory, name, rows):
+    with gzip.open(directory / f"{name}.jsonl.gz", "wt", encoding="utf-8") as stream:
+        for qid, doc_id in rows:
+            stream.write(json.dumps({"query_id": qid, "query": f"query {qid}",
+                                     "positive_passages": [{"docid": doc_id, "text": "x"}]}) + "\n")
+
+
+def test_mldr_joined_splits(tmp_path):
+    source_dir = tmp_path / "mldr-v1.0-en"
+    source_dir.mkdir()
+    _mldr_split(source_dir, "test", [("t0", "d0"), ("t1", "d1")])
+    _mldr_split(source_dir, "dev", [("v0", "d2")])
+    with gzip.open(source_dir / "corpus.jsonl.gz", "wt", encoding="utf-8") as stream:
+        for doc_id in ("d0", "d1", "d2", "d3"):
+            stream.write(json.dumps({"docid": doc_id, "text": f"text {doc_id}"}) + "\n")
+
+    source = load_source("mldr:en", root=tmp_path, split="test+dev")
+    assert "test+dev" in source.splits()
+    selection = select(source, "all", split="test+dev")
+    assert [query.qid for query in selection.queries] == ["t0", "t1", "v0"]
+    assert selection.qrels == {"t0": {"d0": 1}, "t1": {"d1": 1}, "v0": {"d2": 1}}
+
+    _mldr_split(source_dir, "dev", [("t1", "d2")])
+    with pytest.raises(ValueError, match="repeat"):
+        load_source("mldr:en", root=tmp_path, split="test+dev").queries("test+dev")
+    with pytest.raises(ValueError, match="Unknown MLDR split"):
+        load_source("mldr:en", root=tmp_path, split="test+test")
+    with pytest.raises(ValueError, match="one split"):
+        load_source("mldr:en", root=tmp_path, split="test+dev", mode="positives")
