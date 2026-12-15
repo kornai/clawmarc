@@ -10,6 +10,8 @@ __pycache__/
 *.run.xml
 *.out
 *.toc
+*.fls
+*.fdb_latexmk
 src/model_resources/archives/
 *.tar.zst
 Blackboard/lear_exchange_20260907.md
@@ -18,6 +20,8 @@ reference/c/build/
 
 myenv/
 .env
+
+*.pdf
 
 # downloaded datasets (notebooks/)
 data/

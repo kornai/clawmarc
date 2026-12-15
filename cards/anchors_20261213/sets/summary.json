@@ -1,0 +1,15 @@
+{
+  "corpus_docs": 200000,
+  "train_queries": 10000,
+  "train_positives": 10000,
+  "train_positives_in_corpus": 2637,
+  "train_positives_out_of_corpus": 7363,
+  "train_positives_embedded": 255,
+  "dev_queries": 200,
+  "test_queries": 800,
+  "test_dev_positives": 1000,
+  "embedded_docs": 19218,
+  "embedded_test_dev_positives": 943,
+  "pool_embedded": 18275,
+  "embed_ids": 7618
+}

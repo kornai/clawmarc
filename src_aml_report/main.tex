@@ -1,0 +1,645 @@
+% Use sn-mathphys-num (numbered) or sn-basic (author-year) per the journal's References guideline
+\documentclass[pdflatex,sn-mathphys-num]{sn-jnl}
+
+% Standard packages compatible with sn-jnl
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{hyperref}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.7}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{4}
+
+\begin{document}
+
+\title[Dense Embeddings, Chunking, and Compression for 4096-Byte Catalog Cards]{Evaluating Dense Embeddings, Chunking, and Vector Compression for Fixed-Size 4096-Byte Catalog Cards}
+
+\author*[1]{\fnm{Vince} \sur{Szigetv\'ari}}\email{szigetvari.vince@edu.bme.hu}
+\author[1]{\fnm{\'Aron} \sur{Vil\'agi}}
+\author[1]{\fnm{Sakher} \sur{Alkhateeb}}
+\author[2,3]{\fnm{Andr\'as} \sur{Kornai}}\email{kornai@sztaki.hu}
+
+\affil*[1]{\orgdiv{Department of Stochastics}, \orgname{Budapest University of Technology and Economics}, \orgaddress{\city{Budapest}, \country{Hungary}}}
+\affil[2]{\orgdiv{Department of Algebra and Geometry}, \orgname{Budapest University of Technology and Economics}, \orgaddress{\city{Budapest}, \country{Hungary}}}
+\affil[3]{\orgname{HUN-REN SZTAKI Institute for Computer Science and Control}, \orgaddress{\city{Budapest}, \country{Hungary}}}
+
+\abstract{The \texttt{clawmarc} specification defines a fixed 4,096-byte, signed catalog card that pairs a short human-readable description with a single dense document vector. The original study left open which embedding models should produce that vector, how a long document should be turned into one vector, and how small the vector can be made. We evaluate seven dense encoders, from the original card profiles to recent multilingual long-context models, against lexical baselines on short-document, long multilingual, and same-topic retrieval benchmarks under the card's storage budget. Where chunk boundaries fall matters little, whereas the operator that pools chunk vectors into one vector matters a great deal, with a token-weighted mean as the safe default. Longer context windows do not reliably help, and recent multilingual encoders clearly outperform the card's current default profile. Full-text lexical retrieval looks strong on long documents, but it relies on text that a card does not store. Vector compression is ongoing work.}
+
+\keywords{Digital Libraries, Catalog Cards, Dense Information Retrieval, Long-Document Chunking, Multilingual Embeddings, Vector Compression}
+
+\maketitle
+
+\section{Introduction}\label{sec:intro}
+
+Digital libraries and web archives now hold far more machine-generated and replicated material than people can catalogue by hand. One answer is a fixed-size, machine-readable descriptor that travels with each item. The \texttt{clawmarc} catalog card~\cite{Kornai:2026c} is such a descriptor: a signed, content-bound 4,096-byte record that holds a short human-readable description and one dense document vector, so that a collection of cards can be searched without access to the documents themselves.
+
+The original card study showed that the format is portable and works on short texts, but it left three questions open: which embedding model should produce the vector, how a long document should become a single vector, and how small the vector can be made without losing retrieval quality. Our previous semester's work on indexing with low-end hardware~\cite{Szigetvari:2026} adds a practical constraint: dense indexes grow linearly with the collection, so the storage cost of every document vector matters.
+
+This report addresses the first two questions and prepares the third. Using our open-source minting and evaluation toolkit (\texttt{mintkit}), we compare candidate embedding models with the original card profiles and with lexical baselines on short-document, long multilingual, and same-topic benchmarks under the card's storage budget, and we study how chunking, context length, and pooling affect the single card vector. Section~\ref{sec:data} describes the data, Section~\ref{sec:baselines} the baselines and metrics, Section~\ref{sec:models} the candidate models, Section~\ref{sec:chunking} the chunking and pooling methods, and Section~\ref{sec:results} the results. Section~\ref{sec:infogeom} is reserved for the compression study, and Section~\ref{sec:future} outlines future work.
+
+\section{Data}\label{sec:data}
+
+To span both the short-document evaluations of the original \texttt{clawmarc} study~\cite{Kornai:2026c} and the long-document multilingual setting typical of scholarly and archival corpora, we assemble five primary benchmark collections and eight harder same-topic English subsets. Table~\ref{tab:datasets} summarizes the document counts, length distributions (in characters and whitespace-delimited words), query counts, and query sources.
+
+\begin{table}[!htbp]
+\caption{Summary statistics of the evaluation collections (over exact embedded document texts; Chars and Words shown as avg/med). Cranfield skips two empty records from the original 1,400 abstracts. The eight MLDR-en topic subsets were selected with our Vizsla-based topic classifier (Section~\ref{sec:mldr}); each holds 2,000 same-topic articles, and their queries are the original MLDR-en test and dev queries. The subsets are pairwise disjoint (16,000 documents and 686 queries in total).}\label{tab:datasets}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lrrrrl@{}}
+\toprule
+Collection & Docs & Q & Chars & Words & Query source \\
+\midrule
+Cranfield~\cite{Cleverdon:1967} & 1,398 & 225 & 940/829 & 152/135 & Expert (graded 1--4) \\
+RCV1~\cite{Lewis:2004} & 5,000 & 89 & 1,427/1,077 & 231/173 & Reuters topics \\
+MLDR-en~\cite{Chen:2024} & 4,000 & 800 & 17,451/11,018 & 2,784/1,743 & GPT-3.5 (Wiki) \\
+MLDR-de~\cite{Chen:2024} & 2,000 & 200 & 33,193/31,440 & 4,462/4,310 & GPT-3.5 (Wiki/mC4) \\
+MLDR-ar~\cite{Chen:2024} & 2,000 & 200 & 29,220/25,721 & 4,856/4,286 & GPT-3.5 (Wiki) \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{MLDR-en same-topic subsets (Vizsla topic classifier; test+dev queries)}} \\
+\quad Settlements (L2) & 2,000 & 98 & 12,266/8,714 & 1,979/1,381 & GPT-3.5 (Wiki) \\
+\quad Countries (L2) & 2,000 & 108 & 14,809/9,396 & 2,323/1,479 & GPT-3.5 (Wiki) \\
+\quad Leaders (L2) & 2,000 & 110 & 15,548/9,969 & 2,536/1,640 & GPT-3.5 (Wiki) \\
+\quad Musicians (L2) & 2,000 & 56 & 12,091/8,752 & 1,990/1,439 & GPT-3.5 (Wiki) \\
+\quad Modern history (L2) & 2,000 & 103 & 16,931/10,536 & 2,693/1,703 & GPT-3.5 (Wiki) \\
+\quad Everyday life (L1) & 2,000 & 69 & 13,479/9,239 & 2,226/1,533 & GPT-3.5 (Wiki) \\
+\quad Technology (L1) & 2,000 & 85 & 14,693/10,030 & 2,332/1,607 & GPT-3.5 (Wiki) \\
+\quad Science (L1) & 2,000 & 57 & 15,840/9,799 & 2,487/1,493 & GPT-3.5 (Wiki) \\
+\quad \textit{All 8 topics} & 16,000 & 686 & 14,457/9,528 & 2,321/1,525 & Disjoint union \\
+\botrule
+\end{tabular}
+\end{table}
+
+\subsection{Cranfield and RCV1 (NewReuters5000)}
+
+We retain the two collections evaluated in the \texttt{clawmarc} WADL paper~\cite{Kornai:2026c}. \textbf{Cranfield}~\cite{Cleverdon:1967} comprises 1,398 non-empty aeronautical abstracts (two empty records in the original 1,400-document archive are skipped) paired with 225 expert queries and human-judged graded relevance codes. Ninety-nine percent of Cranfield abstracts fit within a single 510-token window. \textbf{RCV1 (NewReuters5000)}~\cite{Lewis:2004} reproduces the 5,000-article English news sample of~\cite{Kornai:2026c} (seed \texttt{20260910}). In our main experiment, queries are the 89 Reuters topic-code descriptions, and headlines are left out of the embedded text so that topic-description queries cannot match article headlines verbatim; the headlines remain stored in the card's title field. We separately verify the WADL paper's 100-query shared-topic proxy-MAP protocol~\cite{Kornai:2026c}. Roughly 80\% of RCV1 stories fit in a single 510-token chunk.
+
+\subsection{MLDR and Same-Topic MLDR-en Subsets}\label{sec:mldr}
+
+To test long-document multilingual retrieval, we sample from the \textbf{MLDR} (Multilingual Long-Doc Retrieval) test splits introduced alongside BGE-M3~\cite{Chen:2024} in English (4,000 documents: all 800 test positives plus 3,200 random corpus distractors), German (2,000 documents: 200 test positives plus 1,800 distractors), and Arabic (2,000 documents: 200 test positives plus 1,800 distractors), with exactly one relevant document per query.
+
+Diagnostic inspection of MLDR revealed three structural biases that make the raw random-distractor benchmark unusually favorable to lexical matching and difficult to interpret in isolation:
+\begin{enumerate}
+    \item \textbf{High lexical overlap:} MLDR queries were synthesized by GPT-3.5 directly from a sampled paragraph~\cite{Chen:2024}, and roughly half to two-thirds of a query's rare words occur in its source paragraph, which favors full-text lexical matching (Section~\ref{sec:main}). In a 30-query English rephrasing pilot that forbade shared rare keywords, BM25 Hit@1 fell from 0.90 to 0.37 and \texttt{e5} Hit@1 fell from 0.80 to 0.43, confirming that shared surface vocabulary drives much of the raw score.
+    \item \textbf{Position skew:} Locating source paragraphs by paragraph-level BM25 shows that most English queries originate in the second half of the article (95\% of located source passages lie past the midpoint, with only 2--10\% falling inside the first 508 tokens).
+    \item \textbf{Length bias:} On MLDR-en, relevant articles are substantially longer than random distractors (median $\approx 7{,}000$ \texttt{e5} tokens vs.\ $2{,}200$), whereas on MLDR-de and MLDR-ar the bias reverses (all relevant articles are under 8,000 tokens while over half the distractors are longer).
+\end{enumerate}
+
+To make retrieval harder without changing the underlying articles, we constructed \textbf{eight same-topic MLDR-en subsets} in which every relevant article competes exclusively against documents from the same Wikipedia subject domain rather than random encyclopedia entries. Following the generative topic classification methodology established in our previous semester report~\cite{Szigetvari:2026} (adapted from the Vizsla statistical classifier~\cite{Kornai:Vizsla}), each of the 200,000 MLDR-en corpus articles was lemmatized and scored against word-frequency language models trained over Wikipedia's category hierarchy (11 top-level main topics, 89 subtopics) via linearly smoothed log-likelihood,
+\begin{equation}\label{eq:vizsla}
+S(D, T) = \sum_{w \in D} c(w, D) \cdot \log\!\big(\alpha P(w \mid G) + (1 - \alpha) P(w \mid T)\big),
+\end{equation}
+where $c(w, D)$ is the frequency of word $w$ in document $D$, $P(w \mid T)$ is the topic vocabulary distribution, and $P(w \mid G)$ is the general background model. As validated in~\cite{Szigetvari:2026} by topic-centroid cosine matrices under E5 and BGE-M3, this statistical hierarchy aligns closely with dense semantic neighborhoods. We selected five level-2 subtopics (\emph{human settlements}, \emph{countries and regions}, \emph{leaders and politicians}, \emph{musicians}, \emph{modern history}) and three disjoint level-1 main topics (\emph{everyday life}, \emph{technology}, \emph{science}). The classifier only selects the documents; the queries are unchanged MLDR queries. Each subset retains all MLDR-en \texttt{test} and \texttt{dev} queries whose relevant article belongs to that topic (56--110 queries per topic, 686 total) plus randomly sampled same-topic distractors up to $N = 2{,}000$ documents. \texttt{train} queries are excluded because \texttt{bge-m3}~\cite{Chen:2024} and \texttt{qwen3}~\cite{Zhang:2025} were trained on MLDR train. To isolate the effect of topical distractors from query difficulty, every topic subset is paired with a \textbf{random-distractor control} of identical size ($N = 2{,}000$) sharing the exact same queries and relevant document vectors but drawing distractors from the 3,200 random MLDR-en pool articles.
+
+\section{Baselines and Evaluation Protocol}\label{sec:baselines}
+
+\subsection{Lexical Baselines}\label{sec:lexical}
+
+We evaluate standard sublinear \textbf{TF--IDF} and \textbf{BM25}~\cite{Robertson:2009} ($k_1 = 1.2$, $b = 0.75$) as non-neural baselines. Both tokenize text into lowercased alphanumeric tokens without stemming. Following the WADL protocol~\cite{Kornai:2026c}, the main lexical rows index the \textbf{full extracted document text}. A catalog that holds only cards does not have that text, however: a card stores only its text region (1,280 bytes next to a 768-dimensional fp16 vector, 2,048 bytes next to the 384-dimensional profile~1 vector). We therefore also report \textbf{BM25 (card)}, which indexes exactly what a 768-dimensional card stores: title, abstract, keywords, classification, and body prefix. On MLDR the title field holds only a document identifier, so the card text is effectively the opening of the article.
+
+\subsection{Original Clawmarc Profile Models}\label{sec:profiles}
+
+The \texttt{clawmarc} v1.rc3 specification~\cite{Kornai:2026c} assigns three registered embedding profiles, all stored as little-endian binary16 vectors (Table~\ref{tab:profiles}):
+\begin{itemize}
+    \item \textbf{mBERT (profile 2, default)}~\cite{Devlin:2019}: \texttt{bert-base-multilingual-cased}, an untuned masked-language-model encoder.
+    \item \textbf{MPNet (profile 3)}~\cite{Reimers:2020}: \texttt{paraphrase-multilingual-mpnet-base-v2}, a multilingual sentence encoder distilled from an English paraphrase model.
+    \item \textbf{BGE-small (profile 1)}~\cite{Xiao:2023}: \texttt{BAAI/bge-small-en-v1.5}, a small English-only contrastive retrieval encoder aimed at edge boards such as Raspberry Pi and Jetson Nano.
+\end{itemize}
+
+\begin{table}[!htbp]
+\caption{The three original \texttt{clawmarc} profile models. Card = vector bytes in fp16. Throughput is input tokens per second when minting the five main collections on one NVIDIA RTX 4060 Ti (16\,GB), in the stated precision.}\label{tab:profiles}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{@{}lrlrrrLr@{}}
+\toprule
+Model & Params & Languages & Dim & Card & Ctx & Training data & tok/s \\
+\midrule
+mBERT (p.\,2) & 178M & 104 & 768 & 1,536\,B & 512 & Masked language modelling on Wikipedia; no retrieval training & 42.7k (fp32) \\
+MPNet (p.\,3) & 278M & 50+ & 768 & 1,536\,B & 128 & Paraphrase pairs; multilingual student distilled from an English teacher on parallel data & 105.0k (fp16) \\
+BGE-small (p.\,1) & 33M & English & 384 & 768\,B & 512 & English contrastive pre-training and fine-tuning on query--passage pairs & 228.2k (fp16) \\
+\botrule
+\end{tabularx}
+\end{table}
+
+\subsection{Metrics and Evaluation Protocol}\label{sec:metrics}
+
+All metrics are computed identically for every model and lexical baseline (Table~\ref{tab:metrics}). nDCG@10 is the primary metric. On Cranfield, relevance codes (1 = complete answer to 4 = minimal relevance) are mapped to gains via $\text{gain} = 5 - \text{code}$, so complete answers carry the highest gain; this corrects the inverted Cleverdon gain used in the original WADL nDCG calculation~\cite{Kornai:2026c}. Dense models embed title and body on Cranfield, body only on RCV1, and the full Wikipedia/mC4 text on MLDR.
+
+\begin{table}[!htbp]
+\caption{Evaluation metrics. Relevance for MAP, P@10, MRR@10, Hit@1, and R@100 is any positive grade; nDCG@10 uses graded gains. On MLDR, with exactly one relevant document per query, nDCG@10 reduces to $1/\log_2(\text{rank}+1)$ for a target in the top 10, and P@10 is at most 0.1.}\label{tab:metrics}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{@{}lLL@{}}
+\toprule
+Metric & Definition & Used for \\
+\midrule
+nDCG@10 & Discounted cumulative gain of the top 10, normalized by the ideal ranking & Primary metric in all comparisons \\
+MAP & Mean over queries of average precision over the full ranking & Overall ranking quality; WADL reproduction \\
+P@10 & Share of the top 10 results that are relevant & Precision at the depth a user inspects \\
+MRR@10 & Mean reciprocal rank of the first relevant result within the top 10 & Known-item retrieval quality \\
+Hit@1 & Share of queries with a relevant document at rank 1 & Known-item quality; paired per-query comparisons \\
+R@100 & Share of relevant documents in the top 100 & First-stage recall for re-ranking \\
+proxy-MAP & MAP where any document sharing a Reuters topic code with the query document counts as relevant & WADL reproduction on RCV1 only~\cite{Kornai:2026c} \\
+\botrule
+\end{tabularx}
+\end{table}
+
+\section{Candidate Embedding Models}\label{sec:models}
+
+To determine which modern multilingual encoders merit new \texttt{clawmarc} profiles, we evaluate four open-weight models beyond profiles 1--3 (Table~\ref{tab:models}). Because none yet hold registered profile numbers, their document and query vectors are written for offline evaluation without signed cards.
+\begin{itemize}
+    \item \textbf{Multilingual E5-base (\texttt{e5})}~\cite{Wang:2024}: an \texttt{xlm-roberta-base}~\cite{Conneau:2020b} encoder trained contrastively on weakly supervised multilingual pairs and then fine-tuned on labeled pairs. It requires the asymmetric prefixes \texttt{query: } and \texttt{passage: }, fits the 768-dimensional card budget natively, and predates MLDR.
+    \item \textbf{BGE-M3 (\texttt{bge-m3})}~\cite{Chen:2024}: an \texttt{xlm-roberta-large} encoder extended to 8,192 tokens. Of its dense, sparse, and multi-vector outputs we use only the single dense \texttt{[CLS]} vector, as the card format requires. It was fine-tuned on MLDR train and is \emph{not} Matryoshka-trained~\cite{Kusupati:2022}.
+    \item \textbf{jina-embeddings-v3 (\texttt{jina-v3})}~\cite{Sturua:2024}: an XLM-RoBERTa encoder with rotary position embeddings for 8,192-token inputs, Matryoshka-trained, with task-specific LoRA adapters (\texttt{retrieval.query}, \texttt{retrieval.passage}). Its masked-language pre-training used 8,192-token sequences, but its pair fine-tuning stopped at 1,024 tokens and its retrieval adapters were trained on 512 tokens~\cite{Sturua:2024}.
+    \item \textbf{Qwen3-Embedding-0.6B (\texttt{qwen3})}~\cite{Zhang:2025}: a decoder (causal LLM) embedding model with a 32K-token context that uses the last-token embedding, is Matryoshka-trained, and takes task instructions on queries. Its training data explicitly include MLDR.
+\end{itemize}
+
+\begin{table}[!htbp]
+\caption{Candidate multilingual embedding models. Dim (card) = native output dimension and the dimension stored on the card ($\to$768: first 768 dimensions, re-normalized; 1,536\,B in fp16). MRL = Matryoshka-trained. Throughput as in Table~\ref{tab:profiles}; for the 0.6B-class models the first value is for 512-token runs (fp32), the second for 8k-token runs (bf16).}\label{tab:models}
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabularx}{\textwidth}{@{}lrrrc>{\raggedright\arraybackslash}p{1.55cm}Lr@{}}
+\toprule
+Model & Params & Dim (card) & Ctx & MRL & Input & Training data & tok/s \\
+\midrule
+\texttt{e5} & 278M & 768 & 512 & No & \texttt{query:}, \texttt{passage:} & $\sim$1B weak multilingual pairs, then $\sim$1.6M labeled pairs (incl.\ MS MARCO, MIRACL) & 46.0k \\
+\texttt{bge-m3} & 568M & 1,024$\to$768 & 8,192 & No & none & RetroMAE extension to 8k; 1.2B pairs in 194 languages; fine-tuning incl.\ MLDR train & 14.3k/25.6k \\
+\texttt{jina-v3} & 572M & 1,024$\to$768 & 8,192 & Yes & task LoRA & MLM on 8k sequences; pair tuning up to 1,024 tokens; retrieval adapters at 512 tokens & 9.0k/6.3k \\
+\texttt{qwen3} & 600M & 1,024$\to$768 & 32,768 & Yes & instruction & $\sim$150M synthetic pairs, then $\sim$7M labeled (incl.\ MLDR) and $\sim$12M synthetic pairs & 6.8k/11.3k \\
+\botrule
+\end{tabularx}
+\end{table}
+
+\subsection{Card-Budget 768-Dimension Truncation}\label{sec:truncation}
+
+A \texttt{clawmarc} arena is 2,816 bytes shared between the vector and the human-readable text~\cite{Kornai:2026c}. Storing 1,024 fp16 values consumes 2,048 bytes and leaves only 768 bytes for title, abstract, and prefix, whereas 768 fp16 values take 1,536 bytes and leave 1,280 bytes for text. Following our previous semester's finding that truncating \texttt{bge-m3} from 1,024 to 768 dimensions on MS MARCO reduced MRR@20 only from 0.849 to 0.847~\cite{Szigetvari:2026}, all main results report \texttt{bge-m3}, \texttt{jina-v3}, and \texttt{qwen3} truncated to their first 768 dimensions and L2 re-normalized, so that every dense model is evaluated under the same card-compatible budget. The cost of this truncation is reported in Section~\ref{sec:main}.
+
+\section{Chunking and Reduction Strategies}\label{sec:chunking}
+
+Long archival documents routinely exceed the 128- or 512-token input window of compact encoders (and sometimes even 8,192 tokens), yet a \texttt{clawmarc} card carries a single document vector. To compare chunking and pooling without confounding tokenizer differences, our implementation enforces a single invariant: \emph{every chunk is a contiguous token span of a single whole-document tokenization}. Chunkers choose only where the cuts fall, and the raw chunk vectors are cached, so every reduction can be applied offline without re-running the encoder.
+
+\subsection{Chunking Strategies}
+
+We evaluated the following chunkers:
+\begin{itemize}
+    \item \textbf{Fixed token windows (\texttt{fixed}):} Every chunk is filled to exactly the model's body-token capacity (126 tokens for \texttt{mpnet}, 508--510 for 512-window encoders, 512 for the 512-token arm of \texttt{bge-m3}/\texttt{jina-v3}/\texttt{qwen3}, and 8,190/8,192 for their 8k arm), so cuts usually fall mid-sentence. This reproduces the reference producer's default behavior~\cite{Kornai:2026c}.
+    \item \textbf{Sentence-boundary packing (\texttt{sent}):} The text is split into sentences, and whole sentences are added to the current chunk while they fit. The first sentence that would overflow the window starts a new chunk; the unused budget of the closed chunk is left empty rather than filled with part of the next sentence. \texttt{sent} chunks are therefore usually a little shorter than the window and always end on a sentence boundary. Only a single sentence longer than the whole window is split into token windows.
+    \item \textbf{Paragraph-boundary packing (\texttt{para}):} The same packing with paragraphs or structural blocks as units (evaluated on all 512-window models; omitted on 128-token \texttt{mpnet}, where paragraphs routinely exceed the window).
+    \item \textbf{Overlap:} Every chunker was tested both without and with overlap: 64 tokens for 512-window \texttt{fixed} (32 tokens for \texttt{mpnet}, 256 tokens for 8k \texttt{fixed}), and 1--2 trailing sentences or paragraphs for \texttt{sent} and \texttt{para}.
+\end{itemize}
+
+\textbf{Experiment size.} The main experiment consists of 50 minting runs: 10 model--window groups (the five 512/128-window models, plus \texttt{bge-m3}, \texttt{jina-v3}, and \texttt{qwen3} at 512 and at 8k tokens) on each of the 5 main collections, 50.3 GPU hours on one NVIDIA RTX 4060 Ti. Because a run caches the chunk vectors of every chunker, each run yields many evaluated outputs without further encoding: per collection, each of the six 512-window groups gives 33 outputs (6 chunker variants $\times$ 5 reductions, plus a new-token weighting on the 3 overlapping chunkers), \texttt{mpnet} gives 22 (4 chunker variants without \texttt{para}, $\times$ 5, plus 2), and each of the three 8k groups gives 12 (2 chunker variants $\times$ 5, plus the new-token weighting and \texttt{first}). This is 256 outputs per collection and 1,280 in total. The eight topic subsets are evaluated separately at the standard setting only.
+
+\subsection{Chunk-to-Document Reduction Operators}
+
+Given chunk vectors $\{v_1, \dots, v_K\} \subset \mathbb{R}^d$ with body token counts $\{n_1, \dots, n_K\}$, a reduction combines them into one unit-norm vector $\hat{v} = \tilde{v} / \|\tilde{v}\|_2$:
+\begin{itemize}
+    \item \textbf{\texttt{mean\_tokw} (reference default):} Token-count weighted mean $\tilde{v} = \sum_{k=1}^K n_k v_k$. For overlapping chunkers we also test a variant that weights each chunk only by its newly covered tokens, so overlapping regions are not double-counted.
+    \item \textbf{\texttt{mean}:} Unweighted arithmetic mean $\tilde{v} = \frac{1}{K}\sum_{k=1}^K v_k$.
+    \item \textbf{\texttt{max}:} Coordinate-wise maximum $\tilde{v}_j = \max_{1 \le k \le K} (v_k)_j$.
+    \item \textbf{\texttt{head}:} Geometrically front-weighted mean $\tilde{v} = \sum_{k=1}^K \gamma^{k-1} v_k$ with decay $\gamma = 0.9$, prioritizing opening sections.
+    \item \textbf{\texttt{ema}:} Forward exponential moving average initialized at $s_1 = v_1$ and updated by $s_k = (1 - \alpha) s_{k-1} + \alpha v_k$ ($\alpha = 0.5$, $\tilde{v} = s_K$), emphasizing later chunks.
+    \item \textbf{\texttt{first} (8k truncation baseline):} Keeps only the first chunk vector ($\tilde{v} = v_1$), which on 8k runs corresponds to embedding only the leading 8,192 tokens of a document.
+\end{itemize}
+
+\section{Results}\label{sec:results}
+
+\subsection{Reproducing the Original Card Profiles}\label{sec:reproduction}
+
+Before comparing new models, we checked that our rebuilt collections and pipeline reproduce the WADL paper~\cite{Kornai:2026c}. Re-scoring with the WADL paper's own metric code and setup (\texttt{fixed} chunks, no overlap, \texttt{mean\_tokw}) reproduces its lexical results exactly and all three profile models within 0.015 (Table~\ref{tab:reproduction}). The remaining differences come from the reference producer's 480-token chunks and title handling. For MPNet in particular, the reference producer silently truncated its 480-token chunks to MPNet's 128-token input limit, so most of each chunk was never embedded; our implementation uses 126-token chunks instead, which explains why our MPNet scores are slightly higher than the published ones.
+
+\begin{table}[!htbp]
+\caption{Reproduction of the WADL paper~\cite{Kornai:2026c} with its own metric code: Cranfield MAP and RCV1 proxy-MAP as published / as rebuilt by us.}\label{tab:reproduction}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Model & Cranfield MAP & RCV1 proxy-MAP \\
+\midrule
+BM25 & 0.274 / 0.274 & 0.442 / 0.442 \\
+mBERT (p.\,2) & 0.073 / 0.060 & 0.456 / 0.454 \\
+MPNet (p.\,3) & 0.248 / 0.254 & 0.520 / 0.522 \\
+BGE-small (p.\,1) & 0.329 / 0.332 & 0.500 / 0.486 \\
+\botrule
+\end{tabular}
+\end{table}
+
+The lexical scores in the rest of this report differ from the WADL values only by protocol. Cranfield BM25 MAP is 0.221 in our main experiment (abstract body only, our tokenizer), 0.265 when titles are added to the index, and 0.274 with the WADL script and tokenizer. On RCV1, our main tables use the 89 topic-description queries (BM25 MAP 0.152) rather than the WADL paper's 100-query proxy-MAP.
+
+\subsection{Main Comparison Under Standard Card Settings}\label{sec:main}
+
+Tables~\ref{tab:main_a} and~\ref{tab:main_b} compare all methods on all 13 collections (the five main collections, the eight same-topic MLDR-en subsets, and their macro-average) at the standard card setting: \texttt{fixed} 512-token chunks (128 for \texttt{mpnet}) without overlap, \texttt{mean\_tokw} reduction, and 768-dimensional vectors for the 1,024-dimensional models. Table~\ref{tab:topic_control} isolates the effect of same-topic distractors.
+
+\begin{table}[!tbp]
+\caption{Main retrieval comparison, part 1: \textbf{nDCG@10}, \textbf{MAP}, and \textbf{P@10} at the standard card setting (\texttt{fixed} 512-token chunks, 128 for \texttt{mpnet}; no overlap; \texttt{mean\_tokw}; 768-d vectors for \texttt{bge-m3}, \texttt{jina-v3}, \texttt{qwen3}). Leading zeros are omitted. TF--IDF and BM25 index the full document text; BM25 (card) indexes only the text a 768-d card stores (Section~\ref{sec:lexical}). Topic columns: Sett = settlements, Ctry = countries, Lead = leaders, Mus = musicians, Hist = modern history, Life = everyday life, Tech = technology, Sci = science, Avg = macro-average of the 8 topics. Best dense score per column in \textbf{bold}; best overall \underline{underlined} when a lexical row leads. Margins below $\approx 0.03$ are within single-run sampling noise (Section~\ref{sec:limitations}).}\label{tab:main_a}
+\scriptsize
+\setlength{\tabcolsep}{1.2pt}
+\begin{tabular}{@{}>{\centering\arraybackslash}p{9pt}lrrrrrrrrrrrrrr@{}}
+\toprule
+ & Method & Cran & RCV1 & en & de & ar & Sett & Ctry & Lead & Mus & Hist & Life & Tech & Sci & Avg \\
+\midrule
+\multirow{10}{*}{\rotatebox[origin=c]{90}{nDCG@10}} & TF--IDF & .280 & .321 & .751 & .652 & .776 & .621 & .729 & .762 & .595 & .683 & .727 & .836 & .718 & .709 \\
+ & BM25 & .278 & .325 & \underline{.866} & \underline{.684} & \underline{.787} & \underline{.812} & \underline{.837} & \underline{.874} & \underline{.704} & \underline{.833} & \underline{.851} & \underline{.941} & \underline{.861} & \underline{.839} \\
+ & BM25 (card) & .316 & .348 & .417 & .231 & .296 & .414 & .370 & .448 & .400 & .332 & .452 & .414 & .375 & .401 \\
+\cmidrule(l){2-16}
+ & mBERT & .072 & .072 & .191 & .152 & .132 & .120 & .195 & .145 & .069 & .130 & .201 & .266 & .114 & .155 \\
+ & MPNet & .311 & .446 & .588 & .415 & .391 & .521 & .614 & .549 & .509 & .474 & .634 & .682 & .586 & .571 \\
+ & BGE-small & .392 & .418 & .678 & .341 & .022 & .675 & .710 & .582 & .524 & .560 & .705 & .771 & .660 & .648 \\
+\cmidrule(l){2-16}
+ & E5-base & .367 & .256 & .728 & .456 & .547 & \textbf{.731} & .775 & .660 & .619 & .591 & \textbf{.813} & \textbf{.829} & .692 & .714 \\
+ & BGE-M3 & .363 & .291 & .738 & .580 & \textbf{.579} & .712 & \textbf{.790} & .669 & \textbf{.674} & \textbf{.627} & .779 & .777 & \textbf{.724} & \textbf{.719} \\
+ & Jina-v3 & .383 & \textbf{.488} & .703 & \textbf{.582} & .561 & .680 & .744 & .617 & .568 & .573 & .763 & .776 & .628 & .669 \\
+ & Qwen3 & \textbf{.430} & .481 & \textbf{.745} & .562 & .525 & .701 & .758 & \textbf{.694} & .619 & .608 & .802 & .807 & .701 & .711 \\
+\midrule
+\multirow{10}{*}{\rotatebox[origin=c]{90}{MAP}} & TF--IDF & .225 & .147 & .719 & .629 & .755 & .573 & .699 & .738 & .561 & .628 & .697 & .808 & .680 & .673 \\
+ & BM25 & .221 & .152 & \underline{.849} & \underline{.667} & \underline{.768} & \underline{.780} & \underline{.815} & \underline{.862} & \underline{.670} & \underline{.797} & \underline{.841} & \underline{.935} & \underline{.821} & \underline{.815} \\
+ & BM25 (card) & .252 & .161 & .392 & .215 & .274 & .383 & .336 & .413 & .375 & .314 & .411 & .399 & .341 & .371 \\
+\cmidrule(l){2-16}
+ & mBERT & .060 & .040 & .165 & .130 & .112 & .115 & .178 & .113 & .063 & .113 & .178 & .229 & .112 & .138 \\
+ & MPNet & .254 & .268 & .561 & .388 & .359 & .486 & .584 & .530 & .487 & .454 & .610 & .649 & .567 & .546 \\
+ & BGE-small & .332 & .255 & .652 & .325 & .023 & .658 & .680 & .550 & .507 & .537 & .681 & .741 & .618 & .622 \\
+\cmidrule(l){2-16}
+ & E5-base & .293 & .169 & .704 & .426 & .506 & \textbf{.713} & .756 & .646 & .597 & .571 & \textbf{.778} & \textbf{.808} & .651 & \textbf{.690} \\
+ & BGE-M3 & .297 & .206 & .714 & .544 & \textbf{.554} & .681 & \textbf{.765} & .643 & \textbf{.644} & \textbf{.600} & .751 & .748 & \textbf{.687} & .690 \\
+ & Jina-v3 & .332 & \textbf{.336} & .677 & \textbf{.551} & .531 & .658 & .727 & .591 & .538 & .559 & .743 & .752 & .597 & .646 \\
+ & Qwen3 & \textbf{.365} & .315 & \textbf{.724} & .536 & .499 & .670 & .731 & \textbf{.673} & .590 & .587 & .776 & .785 & .665 & .685 \\
+\midrule
+\multirow{10}{*}{\rotatebox[origin=c]{90}{P@10}} & TF--IDF & .187 & .290 & .086 & .074 & .086 & .080 & .083 & .085 & .071 & .087 & .084 & .093 & .086 & .084 \\
+ & BM25 & .187 & .280 & \underline{.092} & \underline{.075} & \underline{.086} & \underline{.092} & \underline{.092} & \underline{.092} & \underline{.082} & \underline{.095} & .090 & \underline{.096} & \underline{.098} & \underline{.092} \\
+ & BM25 (card) & .209 & .307 & .052 & .030 & .038 & .053 & .050 & .057 & .050 & .041 & .059 & .049 & .051 & .051 \\
+\cmidrule(l){2-16}
+ & mBERT & .047 & .066 & .033 & .026 & .025 & .019 & .031 & .031 & .013 & .024 & .032 & .045 & .018 & .026 \\
+ & MPNet & .193 & .394 & .070 & .053 & .053 & .066 & .074 & .064 & .061 & .056 & .074 & .081 & .068 & .068 \\
+ & BGE-small & .259 & .374 & .078 & .041 & .004 & .074 & .082 & .071 & .061 & .066 & .081 & .088 & .081 & .076 \\
+\cmidrule(l){2-16}
+ & E5-base & .236 & .218 & .082 & .058 & \textbf{.070} & .081 & .085 & .073 & .071 & .069 & \textbf{.094} & \textbf{.091} & .084 & .081 \\
+ & BGE-M3 & .235 & .245 & \textbf{.083} & \textbf{.072} & .069 & \textbf{.083} & \textbf{.089} & .076 & \textbf{.079} & \textbf{.074} & .088 & .088 & \textbf{.086} & \textbf{.083} \\
+ & Jina-v3 & .251 & .435 & .080 & .070 & .068 & .077 & .082 & .072 & .070 & .064 & .084 & .087 & .075 & .076 \\
+ & Qwen3 & \textbf{.277} & \textbf{.436} & .083 & .067 & .064 & .082 & .086 & \textbf{.077} & .073 & .070 & .090 & .089 & .084 & .081 \\
+\botrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!tbp]
+\caption{Main retrieval comparison, part 2: \textbf{MRR@10}, \textbf{Hit@1}, and \textbf{R@100}, same setting and conventions as Table~\ref{tab:main_a}.}\label{tab:main_b}
+\scriptsize
+\setlength{\tabcolsep}{1.2pt}
+\begin{tabular}{@{}>{\centering\arraybackslash}p{9pt}lrrrrrrrrrrrrrr@{}}
+\toprule
+ & Method & Cran & RCV1 & en & de & ar & Sett & Ctry & Lead & Mus & Hist & Life & Tech & Sci & Avg \\
+\midrule
+\multirow{10}{*}{\rotatebox[origin=c]{90}{MRR@10}} & TF--IDF & .448 & .497 & .716 & .622 & .751 & .565 & .695 & .734 & .556 & .623 & .692 & .806 & .674 & .668 \\
+ & BM25 & .448 & .550 & \underline{.847} & \underline{.661} & \underline{.764} & \underline{.778} & \underline{.812} & \underline{.859} & \underline{.667} & \underline{.795} & \underline{.836} & \underline{.934} & \underline{.821} & \underline{.813} \\
+ & BM25 (card) & .468 & .555 & .386 & .208 & .269 & .377 & .329 & .409 & .367 & .308 & .407 & .389 & .334 & .365 \\
+\cmidrule(l){2-16}
+ & mBERT & .145 & .157 & .150 & .118 & .096 & .097 & .160 & .096 & .053 & .095 & .164 & .211 & .095 & .121 \\
+ & MPNet & .488 & \textbf{.671} & .553 & .377 & .346 & .476 & .574 & .522 & .478 & .445 & .600 & .640 & .556 & .537 \\
+ & BGE-small & .534 & .594 & .646 & .319 & .018 & .653 & .675 & .544 & .498 & .527 & .672 & .737 & .611 & .615 \\
+\cmidrule(l){2-16}
+ & E5-base & .550 & .408 & .699 & .418 & .500 & \textbf{.707} & .751 & .638 & .591 & .561 & \textbf{.775} & \textbf{.804} & .646 & .684 \\
+ & BGE-M3 & .525 & .459 & .709 & .537 & \textbf{.546} & .676 & \textbf{.759} & .639 & \textbf{.640} & \textbf{.594} & .746 & .744 & \textbf{.682} & \textbf{.685} \\
+ & Jina-v3 & .556 & .669 & .672 & \textbf{.543} & .523 & .652 & .719 & .584 & .528 & .551 & .738 & .747 & .588 & .639 \\
+ & Qwen3 & \textbf{.587} & .644 & \textbf{.719} & .528 & .490 & .665 & .726 & \textbf{.669} & .585 & .580 & .771 & .780 & .658 & .679 \\
+\midrule
+\multirow{10}{*}{\rotatebox[origin=c]{90}{Hit@1}} & TF--IDF & .298 & .348 & .639 & .565 & .690 & .429 & .620 & .682 & .482 & .505 & .623 & .741 & .596 & .585 \\
+ & BM25 & .271 & .427 & \underline{.806} & \underline{.615} & \underline{.710} & \underline{.704} & \underline{.759} & \underline{.827} & \underline{.607} & \underline{.709} & \underline{.797} & \underline{.918} & \underline{.737} & \underline{.757} \\
+ & BM25 (card) & .271 & .438 & .330 & .160 & .210 & .296 & .250 & .336 & .286 & .262 & .319 & .341 & .263 & .294 \\
+\cmidrule(l){2-16}
+ & mBERT & .089 & .090 & .087 & .065 & .045 & .061 & .093 & .036 & .036 & .029 & .101 & .129 & .070 & .070 \\
+ & MPNet & .342 & \textbf{.596} & .480 & .290 & .260 & .388 & .509 & .482 & .411 & .379 & .536 & .553 & .509 & .471 \\
+ & BGE-small & .320 & .483 & .585 & .280 & .010 & .622 & .611 & .482 & .446 & .456 & .609 & .682 & .509 & .552 \\
+\cmidrule(l){2-16}
+ & E5-base & .364 & .303 & .644 & .355 & .415 & \textbf{.653} & \textbf{.704} & .591 & .554 & .505 & \textbf{.725} & \textbf{.753} & .579 & \textbf{.633} \\
+ & BGE-M3 & .347 & .360 & .655 & .465 & \textbf{.485} & .612 & \textbf{.704} & .582 & \textbf{.589} & \textbf{.544} & .681 & .682 & \textbf{.614} & .626 \\
+ & Jina-v3 & .382 & \textbf{.596} & .609 & .465 & .455 & .582 & .667 & .518 & .464 & .505 & .681 & .694 & .509 & .577 \\
+ & Qwen3 & \textbf{.413} & .494 & \textbf{.661} & \textbf{.470} & .415 & .592 & .657 & \textbf{.627} & .518 & .534 & .696 & .729 & .596 & .619 \\
+\midrule
+\multirow{10}{*}{\rotatebox[origin=c]{90}{R@100}} & TF--IDF & .647 & .286 & .951 & .870 & \underline{.940} & .959 & .926 & .955 & .839 & \underline{.981} & .942 & .976 & .965 & .943 \\
+ & BM25 & .638 & .286 & \underline{.975} & .885 & .935 & \underline{.980} & .972 & \underline{.973} & .893 & \underline{.981} & .971 & .988 & .982 & \underline{.967} \\
+ & BM25 (card) & .679 & .278 & .656 & .460 & .505 & .653 & .667 & .664 & .607 & .534 & .696 & .741 & .684 & .656 \\
+\cmidrule(l){2-16}
+ & mBERT & .318 & .066 & .690 & .595 & .690 & .612 & .741 & .691 & .500 & .699 & .710 & .894 & .561 & .676 \\
+ & MPNet & .676 & .406 & .881 & .800 & .845 & .898 & .944 & .845 & .839 & .777 & .928 & .965 & .895 & .886 \\
+ & BGE-small & .777 & .393 & .916 & .550 & .160 & .898 & .963 & .855 & .839 & .883 & .986 & .976 & .947 & .918 \\
+\cmidrule(l){2-16}
+ & E5-base & .736 & .281 & .939 & .790 & .865 & .939 & .963 & \textbf{.909} & \textbf{.893} & \textbf{.922} & \textbf{1.00} & \textbf{.988} & .930 & .943 \\
+ & BGE-M3 & .738 & .330 & .943 & .880 & .865 & \textbf{.969} & \textbf{.991} & .873 & .875 & .913 & \textbf{1.00} & \textbf{.988} & \textbf{.982} & \textbf{.949} \\
+ & Jina-v3 & .773 & \textbf{.485} & .934 & \textbf{.890} & \textbf{.880} & .908 & .954 & .873 & \textbf{.893} & .864 & .971 & .976 & .947 & .923 \\
+ & Qwen3 & \textbf{.803} & .480 & \textbf{.948} & .870 & .865 & .959 & \textbf{.991} & .900 & .875 & .883 & \textbf{1.00} & \textbf{.988} & \textbf{.982} & .947 \\
+\botrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!htbp]
+\caption{Same-topic vs.\ random-distractor control in \textbf{nDCG@10} (standard setting of Table~\ref{tab:main_a}; leading zeros omitted). Control and Topic are macro-averages over the 8 topics; $\Delta$ = topic $-$ control, overall and per topic (abbreviations as in Table~\ref{tab:main_a}). Both arms share the same queries and relevant documents.}\label{tab:topic_control}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}l|rrr|rrrrrrrr@{}}
+\toprule
+ & & & & \multicolumn{8}{c}{$\Delta$ per topic} \\
+Method & Control & Topic & $\Delta$ & Sett & Ctry & Lead & Mus & Hist & Life & Tech & Sci \\
+\midrule
+TF--IDF & .784 & .709 & $-$.076 & $-$.139 & $-$.007 & $-$.030 & $-$.082 & $-$.067 & $-$.126 & $-$.036 & $-$.117 \\
+BM25 & .883 & .839 & $-$.044 & $-$.041 & $-$.047 & $-$.013 & $-$.065 & $-$.039 & $-$.076 & $-$.014 & $-$.054 \\
+\midrule
+mBERT & .251 & .155 & $-$.096 & $-$.049 & $+$.007 & $-$.068 & $-$.042 & $-$.113 & $-$.079 & $-$.207 & $-$.218 \\
+MPNet & .643 & .571 & $-$.072 & $-$.072 & $-$.042 & $-$.029 & $-$.086 & $-$.039 & $-$.065 & $-$.129 & $-$.116 \\
+BGE-small & .714 & .648 & $-$.065 & $-$.021 & $-$.011 & $-$.065 & $-$.094 & $-$.064 & $-$.086 & $-$.080 & $-$.102 \\
+\midrule
+E5-base & .765 & .714 & $-$.051 & $-$.012 & $-$.012 & $-$.027 & $-$.076 & $-$.063 & $-$.077 & $-$.054 & $-$.088 \\
+BGE-M3 & .785 & .719 & $-$.066 & $-$.031 & $-$.032 & $-$.057 & $-$.052 & $-$.056 & $-$.079 & $-$.081 & $-$.140 \\
+Jina-v3 & .742 & .669 & $-$.073 & $-$.013 & $-$.023 & $-$.076 & $-$.120 & $-$.040 & $-$.068 & $-$.092 & $-$.157 \\
+Qwen3 & .778 & .711 & $-$.067 & $-$.058 & $-$.040 & $-$.029 & $-$.067 & $-$.011 & $-$.088 & $-$.084 & $-$.155 \\
+\botrule
+\end{tabular}
+\end{table}
+
+Three patterns stand out:
+\begin{enumerate}
+    \item \textbf{Full-text BM25 is likely misleadingly strong on MLDR; model size pays off on long documents, not on short ones.} On short documents the tuned dense models beat both lexical baselines, but size buys little: the 33M-parameter \texttt{bge-small} reaches 0.392 nDCG@10 on Cranfield against 0.430 for the 600M \texttt{qwen3}, and \texttt{mpnet} (0.446) is within 0.04 of the best model on RCV1 (\texttt{jina-v3}, 0.488). On the long MLDR documents the larger long-context models pull clearly ahead: on German they reach 0.56--0.58 against 0.34--0.42 for \texttt{bge-small} and \texttt{mpnet}. Full-text BM25 still leads every dense model on MLDR (0.866 on English; 0.839 vs.\ 0.719 on the topic average), but this benchmark rewards it through the lexical overlap described in Section~\ref{sec:mldr}. Restricted to what a card stores, BM25 (card) falls to 0.23--0.42 on MLDR and 0.401 on the topic average, below every tuned dense model, because the queried passage almost never lies in the card's text prefix (position skew). On short documents the card text is nearly the whole document, and BM25 (card) matches or exceeds full-text BM25 (Cranfield 0.316 vs.\ 0.278, as the card also holds the title). Much of the remaining gap to full-text BM25 comes from averaging many chunks into one vector: scoring each MLDR document by its single \emph{best-matching chunk} lifts \texttt{e5} (\texttt{sent}, overlap 2) from 0.725 to 0.858 nDCG@10 on English, close to BM25's 0.866.
+    \item \textbf{Same-topic distractors penalize both lexical and dense retrieval} (Table~\ref{tab:topic_control}). nDCG@10 drops by 0.044 for BM25 and by 0.051--0.073 for the six tuned dense models (5--8 points of Hit@1); 36\% of dense queries rank their target lower and 10\% higher. Science ($-0.127$ mean over the six tuned dense models) and technology ($-0.087$) drop most, entity-distinct countries least ($-0.027$).
+    \item \textbf{Untuned \texttt{mBERT} fails everywhere, and \texttt{bge-small} fails outside English.} The current default profile scores 0.069--0.266 nDCG@10 on every collection. \texttt{bge-small} has by far the highest throughput (Table~\ref{tab:profiles}) but collapses on Arabic (0.022). Among the candidates, \texttt{e5} is competitive on English (0.714 topic average) at 3--7$\times$ the throughput of the 0.6B-class models, whereas \texttt{bge-m3} and \texttt{jina-v3} are strongest on non-English long documents (+0.12 nDCG@10 over \texttt{e5} on German).
+\end{enumerate}
+
+\textbf{Cost of the 768-dimension card budget.} At the standard setting, truncating the 1,024-dimensional models to 768 dimensions shifts nDCG@10 by at most $\pm 0.005$ for the Matryoshka-trained \texttt{jina-v3} and \texttt{qwen3}, and by $-0.005$ to $-0.011$ on MLDR (up to $-0.027$ on RCV1) for \texttt{bge-m3}. Across all chunker and reduction configurations the shift stays small on average but reaches $-0.032$ (\texttt{qwen3} on MLDR-ar).
+
+\subsection{Chunking Boundaries, Overlap, and 512 vs.\ 8k Context Windows}
+
+Table~\ref{tab:chunking} compares fixed, sentence, and paragraph chunking, with and without overlap, alongside 8k-token windows and first-8k truncation. Across all 35 model $\times$ collection pairs (512/128-token chunkers, \texttt{mean\_tokw}), the spread between \texttt{fixed}, \texttt{sent}, and \texttt{para} has a median of only 0.010 nDCG@10 (maximum 0.035), well within sampling noise at 200--800 queries. Adding overlap yields a mean change of $-0.0014$ nDCG@10 (median 0.000), and down-weighting overlapping tokens changes average nDCG@10 by less than 0.005 across all models. Plain non-overlapping \texttt{fixed} chunking is therefore the clear operational default.
+
+\begin{table}[!htbp]
+\caption{Effect of chunking strategy, overlap (\texttt{+o}), and 512- vs.\ 8k-token windows on \textbf{nDCG@10} (\texttt{mean\_tokw}, plus \texttt{1st\,8k} = \texttt{first} on 8k; 768-d for 1,024-d models). Cranfield is omitted because 99\% of abstracts fit in one 510-token chunk and all chunkers agree within 0.002. Best per row in \textbf{bold}.}\label{tab:chunking}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}llrrrrrrrrr@{}}
+\toprule
+Dataset & Model & \texttt{fix} & \texttt{fix+o} & \texttt{sent} & \texttt{s+o} & \texttt{para} & \texttt{p+o} & \texttt{8k} & \texttt{8k+o} & \texttt{1st\,8k} \\
+\midrule
+MLDR-en & mBERT & 0.191 & 0.188 & 0.187 & 0.190 & 0.188 & \textbf{0.198} & --- & --- & --- \\
+ & MPNet & 0.588 & 0.584 & 0.590 & \textbf{0.591} & --- & --- & --- & --- & --- \\
+ & BGE-small & 0.678 & 0.674 & \textbf{0.689} & \textbf{0.689} & 0.683 & 0.685 & --- & --- & --- \\
+ & E5-base & 0.728 & \textbf{0.729} & 0.722 & 0.725 & 0.717 & 0.721 & --- & --- & --- \\
+ & BGE-M3 & 0.738 & 0.739 & 0.742 & 0.740 & 0.739 & 0.735 & \textbf{0.748} & \textbf{0.748} & 0.739 \\
+ & Jina-v3 & 0.703 & 0.703 & 0.702 & 0.703 & \textbf{0.704} & 0.696 & 0.618 & 0.617 & 0.613 \\
+ & Qwen3 & 0.745 & 0.748 & 0.749 & \textbf{0.751} & 0.749 & 0.747 & 0.727 & 0.727 & 0.720 \\
+\midrule
+MLDR-de & BGE-M3 & 0.580 & 0.586 & 0.579 & \textbf{0.588} & 0.579 & 0.581 & 0.546 & 0.544 & 0.574 \\
+ & Jina-v3 & 0.582 & \textbf{0.589} & 0.578 & 0.576 & 0.578 & 0.577 & 0.491 & 0.489 & 0.505 \\
+ & Qwen3 & 0.562 & 0.567 & \textbf{0.572} & 0.569 & \textbf{0.572} & 0.566 & 0.549 & 0.545 & 0.562 \\
+\midrule
+MLDR-ar & BGE-M3 & 0.579 & \textbf{0.582} & 0.580 & 0.569 & 0.575 & 0.575 & 0.547 & 0.544 & 0.581 \\
+ & Jina-v3 & \textbf{0.561} & 0.558 & 0.560 & 0.548 & 0.560 & 0.559 & 0.456 & 0.456 & 0.456 \\
+ & Qwen3 & 0.525 & 0.534 & 0.530 & 0.525 & 0.530 & 0.525 & 0.554 & 0.555 & \textbf{0.580} \\
+\midrule
+RCV1 & BGE-M3 & 0.291 & 0.296 & 0.299 & 0.297 & 0.295 & 0.295 & 0.358 & 0.357 & \textbf{0.360} \\
+ & Jina-v3 & 0.488 & 0.488 & 0.485 & \textbf{0.492} & 0.482 & 0.483 & 0.488 & 0.488 & 0.488 \\
+ & Qwen3 & 0.481 & 0.481 & \textbf{0.486} & 0.482 & \textbf{0.486} & 0.482 & 0.484 & 0.484 & 0.484 \\
+\botrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Detailed 512 vs.\ 8k Long-Context Diagnosis}\label{sec:longctx}
+
+Feeding long documents in 8,192-token windows does \emph{not} uniformly improve over averaging 512-token chunks. Table~\ref{tab:long_context} pools all 1,486 MLDR-en query evaluations (the 800-query main sample plus the 686 same-topic queries; full native 1,024-d vectors; identical query vectors in both arms). Because some queries appear in both the random-distractor sample and the same-topic subsets (against different distractors), the 1,486 evaluations are not strictly independent, and the reported 95\% confidence intervals are slightly narrower than under fully independent sampling.
+\begin{itemize}
+    \item \textbf{Divergent model behavior:} Switching from 512 to 8k slightly helps \texttt{bge-m3} ($+0.012$ nDCG@10, 95\% CI $[+0.001, +0.023]$), modestly hurts \texttt{qwen3} ($-0.015$, $[-0.025, -0.006]$), and severely hurts \texttt{jina-v3} ($-0.089$, $[-0.101, -0.078]$, losing on 40\% of queries vs.\ winning on 10\%, and losing on all 8 topics). On RCV1, where queries are whole-document topics rather than passage questions, 8k helps \texttt{bge-m3} substantially ($+0.067$ at 768-d) while leaving \texttt{jina-v3} and \texttt{qwen3} unchanged.
+    \item \textbf{Numeric precision ruled out:} Although 512 runs used fp32 and 8k runs used bf16, re-encoding a 500-document subset (56 queries from \emph{musicians}) at 8k in fp32 matched bf16 almost identically (\texttt{jina-v3}: 0.630 vs.\ 0.630 nDCG@10, min vector cosine $0.9999$; \texttt{qwen3}: 0.687 vs.\ 0.688, min cosine $0.9985$).
+    \item \textbf{Length, position, and \texttt{first 8k} asymmetry:} Within MLDR-en's testable range (all relevant articles exceed 4.5k--6k tokens, and 95\% of located source paragraphs lie in the second half), \texttt{jina-v3} loses uniformly across both $\le 8\text{k}$ ($-0.087$) and $>8\text{k}$ ($-0.093$) documents and across all paragraph positions. Taking only the first 8k chunk (\texttt{first 8k}) never beats averaging all 8k chunks on MLDR-en, but \emph{does} beat averaged 8k on MLDR-de and MLDR-ar (\texttt{bge-m3}: de 0.574 vs.\ 0.546, ar 0.581 vs.\ 0.547; \texttt{qwen3}: ar 0.580 vs.\ 0.554), most likely reflecting the reversed de/ar length bias noted in Section~\ref{sec:mldr}: all relevant documents fit inside 8k tokens, while most distractors are longer and are truncated evenly by \texttt{first 8k}.
+    \item \textbf{Representation drift:} The 8k loss of \texttt{jina-v3} comes with a large change in how it represents long documents (Section~\ref{sec:geometry}).
+\end{itemize}
+Consequently, 512-token chunking with \texttt{mean\_tokw} is recommended for \texttt{jina-v3} and \texttt{qwen3}, while either 512 or 8k is defensible for \texttt{bge-m3}.
+
+\begin{table}[!htbp]
+\caption{Long-context 512- vs.\ 8k-token comparison on 1,486 MLDR-en query evaluations (800 main + 686 topic queries; native 1,024-d, \texttt{fixed}, \texttt{mean\_tokw}). $\Delta$ = 8k $-$ 512 nDCG@10 with paired 95\% bootstrap CI.}\label{tab:long_context}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrcc@{}}
+\toprule
+Model & 512 & 8k & $\Delta$ (95\% CI) & Hit@1 (512 $\to$ 8k) \\
+\midrule
+BGE-M3 & 0.737 & 0.749 & $+0.012\,[+0.001,+0.023]$ & $0.649 \to 0.651$ \\
+Qwen3 & 0.733 & 0.718 & $-0.015\,[-0.025,-0.006]$ & $0.645 \to 0.634$ \\
+Jina-v3 & 0.691 & 0.602 & $-0.089\,[-0.101,-0.078]$ & $0.600 \to 0.499$ \\
+\botrule
+\end{tabular}
+\end{table}
+
+\subsection{Embedding Geometry: Document Cosine Similarities}\label{sec:geometry}
+
+Cosine similarities between document vectors are not quality metrics, but they explain several of the results above. We use three diagnostics.
+
+\textbf{Mean pairwise document cosine} is the average cosine between two different documents of a collection. It measures how much of the vector space a model's documents share: a high value means the vectors crowd into a narrow cone (anisotropy), a low value that they are spread out. Each model has its own baseline level, so the values are comparable only within a model, across collections or settings, and not between models: \texttt{e5} sits at 0.77--0.87 and \texttt{jina-v3} at 0.04--0.28 (Table~\ref{tab:paircos}), yet both retrieve well. Within a model, an unusually high value signals collapse. \texttt{bge-small}, an English-only model, maps Arabic documents to almost the same direction (0.972, against 0.53--0.77 on the other collections), which matches its 0.022 nDCG@10 on MLDR-ar; the untuned \texttt{mBERT} is crowded on every collection (0.76--0.94).
+
+\begin{table}[!htbp]
+\caption{Mean pairwise document cosine at the standard card setting (\texttt{fixed}, no overlap, \texttt{mean\_tokw}; 768-d for the 1,024-d models). Comparable within a row (model), not between rows.}\label{tab:paircos}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Model & Cranfield & RCV1 & MLDR-en & MLDR-de & MLDR-ar \\
+\midrule
+mBERT & 0.830 & 0.756 & 0.892 & 0.854 & 0.937 \\
+MPNet & 0.475 & 0.236 & 0.227 & 0.355 & 0.293 \\
+BGE-small & 0.708 & 0.528 & 0.569 & 0.771 & 0.972 \\
+\midrule
+E5-base & 0.838 & 0.774 & 0.833 & 0.854 & 0.867 \\
+BGE-M3 & 0.531 & 0.372 & 0.450 & 0.514 & 0.497 \\
+Jina-v3 & 0.284 & 0.131 & 0.044 & 0.080 & 0.073 \\
+Qwen3 & 0.433 & 0.252 & 0.272 & 0.305 & 0.334 \\
+\botrule
+\end{tabular}
+\end{table}
+
+This also resolves why the WADL paper's 20-PDF pilot~\cite{Kornai:2026c} observed narrower cosine ranges than our benchmarks. Re-running the WADL producer reproduces our MLDR-en vectors to cosine $\ge 0.98$, and on Cranfield the \texttt{bge}--\texttt{mpnet} Spearman rank agreement matches the published value closely (0.744 vs.\ 0.74). The narrower ranges therefore reflect a single-genre collection of scholarly PDFs that share reference-list vocabulary, not a divergence between pipelines.
+
+For the 512 vs.\ 8k comparison (Section~\ref{sec:longctx}) we add two more diagnostics, reported in Table~\ref{tab:drift} on native 1,024-d vectors and averaged over the 9 MLDR-en collections (main sample and 8 topics):
+\begin{itemize}
+    \item \textbf{Cos(8k, 512)} is the median cosine between a document's 8k vector and the \texttt{mean\_tokw} average of its own 512-token chunk vectors, by document length. Both vectors describe the same text, so a value near 1 means the 8k encoder represents the document much as chunk averaging does; a drop on long documents means the model represents long inputs differently (drift). Here the columns run from short to long documents, not from 512 to 8k.
+    \item \textbf{Score--length correlation} is the correlation between a document's mean score over all queries and $\log(\text{tokens})$, at 512 and at 8k. It measures length bias: a high value means long documents score higher for every query.
+\end{itemize}
+
+\begin{table}[!htbp]
+\caption{Representation diagnostics for 512 vs.\ 8k on MLDR-en (native 1,024-d; means over the 9 MLDR-en collections). Cos(8k,\,512): median cosine between a document's 8k vector and its 512-chunk \texttt{mean\_tokw} average, by document length in tokens. Pair cos and Score--len: mean pairwise document cosine (on a 500-document sample) and correlation of a document's mean query score with $\log(\text{tokens})$, each as 512 $\to$ 8k.}\label{tab:drift}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l|rrrr|cc@{}}
+\toprule
+ & \multicolumn{4}{c|}{Cos(8k,\,512) by length} & & \\
+Model & $\le$2k & 2k--4k & 4k--8k & $>$8k & Pair cos & Score--len \\
+\midrule
+BGE-M3 & 0.94 & 0.90 & 0.88 & 0.89 & $0.48 \to 0.45$ & $0.58 \to 0.80$ \\
+Qwen3 & 0.96 & 0.95 & 0.95 & 0.95 & $0.32 \to 0.27$ & $0.28 \to 0.33$ \\
+Jina-v3 & 0.93 & 0.87 & 0.81 & 0.79 & $0.11 \to 0.16$ & $0.29 \to 0.52$ \\
+\botrule
+\end{tabular}
+\end{table}
+
+\texttt{jina-v3} is the only model whose 8k representation drifts strongly away from its chunk average on long documents (0.93 $\to$ 0.79) and whose documents move closer together at 8k (pairwise cosine 0.11 $\to$ 0.16), so long articles collapse into a more generic, less discriminative representation in which the queried passage stands out less. A likely explanation (inferred from the published training schedule~\cite{Sturua:2024}, not directly tested) is that its pair fine-tuning stopped at 1,024 tokens and its retrieval adapters were trained on 512 tokens, despite 8k pre-training. \texttt{qwen3} stays close to its chunk average (0.96 $\to$ 0.95) and spreads documents further apart at 8k (0.32 $\to$ 0.27), while \texttt{bge-m3} was explicitly trained on 8k MLDR inputs. Both \texttt{bge-m3} and \texttt{jina-v3} become more length-driven at 8k (score--length correlation 0.58 $\to$ 0.80 and 0.29 $\to$ 0.52). On MLDR-en, where all relevant articles are long, this bias is not harmful by itself: \texttt{bge-m3} has the stronger bias and still gains, so length bias does not explain the loss of \texttt{jina-v3}.
+
+\subsection{Effect of Reduction Methods}\label{sec:reductions}
+
+Unlike chunking boundaries, the choice of reduction operator strongly affects retrieval quality (Table~\ref{tab:reduction_summary}; full results in Appendix~\ref{sec:appendix_reductions}). On long multi-chunk documents (MLDR), \texttt{mean\_tokw} is best or within 0.003 of the best operator for every model (the one exception is \texttt{bge-small} on Arabic, where every reduction fails), while \textbf{element-wise \texttt{max} collapses} (e.g., \texttt{e5} on MLDR-en from 0.728 to 0.017), because maxima over dozens of chunks saturate every coordinate toward positive noise. Position-biased reductions also lose on MLDR: \texttt{head} by up to 0.09 nDCG@10, as it de-emphasizes the late paragraphs where MLDR answers lie, and forward \texttt{ema} by up to 0.24 (\texttt{mpnet} on MLDR-en), as it over-weights the final chunks. On short documents the picture reverses: on RCV1, \texttt{max} beats \texttt{mean\_tokw} for \texttt{bge-small} (0.465 vs.\ 0.418), \texttt{e5} (0.291 vs.\ 0.256), \texttt{bge-m3} (0.355 vs.\ 0.291), and \texttt{jina-v3} (0.494 vs.\ 0.488), because when a story spans only 1--3 chunks, max-pooling keeps salient topical features without saturating. For a general-purpose catalog card covering documents of arbitrary length, \texttt{mean\_tokw} is the only safe universal reduction.
+
+\begin{table}[!htbp]
+\caption{Reduction operators at a glance (nDCG@10; \texttt{fixed} 512/128 non-overlapping chunks; 768-d for the 1,024-d models). Mean = average over the 7 dense models; Change = range of the per-model difference from \texttt{mean\_tokw}; Wins = model--collection pairs (out of 14 short, 21 long) where the operator beats \texttt{mean\_tokw}. Short = Cranfield, RCV1; long = MLDR en/de/ar.}\label{tab:reduction_summary}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}l|rrc|rrc@{}}
+\toprule
+ & \multicolumn{3}{c|}{Short documents} & \multicolumn{3}{c}{Long documents (MLDR)} \\
+Reduction & Mean & Change & Wins & Mean & Change & Wins \\
+\midrule
+\texttt{mean\_tokw} & 0.341 & --- & --- & 0.486 & --- & --- \\
+\texttt{mean} & 0.315 & $-$0.098 to $+$0.001 & 1 & 0.479 & $-$0.069 to $+$0.003 & 4 \\
+\texttt{max} & 0.342 & $-$0.072 to $+$0.064 & 5 & 0.166 & $-$0.711 to $-$0.022 & 0 \\
+\texttt{head} & 0.319 & $-$0.093 to $+$0.002 & 2 & 0.454 & $-$0.088 to $+$0.006 & 1 \\
+\texttt{ema} & 0.307 & $-$0.108 to $+$0.001 & 1 & 0.368 & $-$0.237 to $-$0.014 & 0 \\
+\botrule
+\end{tabular}
+\end{table}
+
+\subsection{Methodological Limitations}\label{sec:limitations}
+
+Five experimental limitations should be kept in mind when interpreting these results: (i) only the long-context comparison (Table~\ref{tab:long_context}) carries paired confidence intervals; on the main and topic tables, differences smaller than roughly 0.03 nDCG@10 fall within sampling noise at 200--800 queries, so leaders separated by $< 0.01$ (such as \texttt{bge-m3} 0.719 vs.\ \texttt{e5} 0.714 on the eight-topic average) represent practical ties; (ii) all distractor samples use a single random seed; (iii) individual same-topic subsets contain 56--110 queries each; (iv) raw MLDR retains the lexical-overlap, position-skew, and length biases documented in Section~\ref{sec:mldr}; and (v) evaluation corpora are fixed at 2,000--5,000 documents, leaving behavior at 1M+ documents to future at-scale benchmarks.
+
+\section{Information Geometry, Compression, and Research Direction}\label{sec:infogeom}
+
+This section is in preparation and will report the vector compression study (learned anchor embeddings, distilled linear projections, PCA, Matryoshka truncation, and \texttt{int8} quantization).
+
+% --- Compression study on hold (VS, 2026-12-14): Aron Vilagi is extending it; restore by uncommenting. ---
+% While truncating 1,024-dimensional embeddings to 768 dimensions satisfies the current 4,096-byte card budget, our previous semester study highlighted that dense vectors and their HNSW graphs scale strictly linearly with corpus size~\cite{Szigetvari:2026}, creating severe RAM and disk bottlenecks on low-end edge nodes. Pushing compression further—down to 128 or 256 dimensions (256--512 bytes per document in fp16)—directly shrinks packed retrieval matrices (and, inside a fixed 4,096-byte card, frees arena bytes for longer human text or auxiliary payloads).
+%
+% \subsection{Learned Anchor Embeddings and Distilled Linear Projections}
+%
+% Following an information-geometric formulation proposed by co-author \'Aron Vil\'agi~\cite{Amari:2016}, we evaluate compressing a document (or query) embedding $z \in \mathbb{R}^n$ onto the positive orthant of the unit sphere $\mathbb{S}_+^{m-1}$ using $m$ learned unit-norm anchors (rows of $B \in \mathbb{R}^{m \times n}$) and temperature $\tau > 0$:
+% \begin{equation}\label{eq:anchor}
+% p(z) = \mathrm{softmax}\!\left(\frac{B(z - \mu)}{\tau}\right) \in \Delta^{m-1}, \qquad
+% c(z) = \sqrt{p(z)} \in \mathbb{S}_+^{m-1},
+% \end{equation}
+% where $\mu$ is an optional centering vector. Because the Fisher--Rao geodesic distance between two discrete distributions $p(q), p(z) \in \Delta^{m-1}$ is $d_{\mathrm{FR}}(p(q), p(z)) = 2 \arccos \langle c(q), c(z) \rangle$~\cite{Amari:2016}, ranking compressed vectors by ordinary inner product $\langle c(q), c(z) \rangle$ on standard ANN backends (NumPy, FAISS) is strictly equivalent to exact Fisher--Rao ranking. The anchor matrix $B$ is initialized via spherical $k$-means++ and trained by KL-divergence distillation from the full-dimension cosine teacher $S_0(q, d) = q^\top d$ over 64 candidates per training query (8 teacher-top, 24 hard negatives from ranks 9--100, 32 random).
+%
+% We evaluated this framework across five models (\texttt{bge}, \texttt{e5}, \texttt{bge-m3}, \texttt{jina-v3}, \texttt{qwen3}) on MLDR-en under a strictly enforced held-out training pool (25,638 documents excluding all 943 test and dev positives, 7,618 training queries; 142 dev queries for hyperparameter selection; 800 test queries never touched during selection). To isolate what drives performance at equal bytes per document, we compare seven arms: KL-trained Fisher--Rao anchors (\textbf{C}), untrained spherical $k$-means anchors (\textbf{B}), a linear read-out control using C's trained $B$ without the softmax-square-root map (\textbf{D}, Euclidean variant storing one extra norm scalar), a \textbf{PCA-initialized trained linear projection (\texttt{linear-pca}, E2)} defined by $v(z) = W(z - \mu)$ with cosine scoring where $W$ starts at the top-$m$ PCA components (verified to match PCA to $10^{-6}$ at epoch 0) and is fine-tuned with the same KL distillation loss (learning rates $10^{-4}, 10^{-3}$, up to 200 epochs, patience 20), unsupervised PCA-$m$, raw/MRL truncation, and full-dimension symmetric \texttt{int8} scalar quantization (1 byte/dim). To assess statistical significance, we ran a paired bootstrap (\textbf{E1}: 10,000 resamples over the 800 test queries, reporting 95\% percentile intervals; $\star$ denotes intervals excluding~0) and a longer-training check (\textbf{E3}: extending anchor training from 60 to 200 epochs with patience 20 on \texttt{bge-m3}, \texttt{jina-v3}, and \texttt{qwen3}).
+%
+% \begin{sidewaysfigure}[p]
+% \centering
+% \includegraphics[width=\textwidth]{figures/ndcg_vs_bytes.pdf}
+% \caption{MLDR-en test \textbf{nDCG@10} (4,000 documents, 800 test queries; settings chosen on 142 dev queries) versus storage footprint in bytes per document across five embedding models (untrained $k$-means B at 0.18--0.40 is omitted to avoid squashing the y-axis). The PCA-initialized, KL-distilled linear projection (\texttt{linear-pca}, E2) leads or ties every compressed arm at 256--512\,B, retaining 97--99\% of full nDCG@10 at 256 dimensions; Fisher--Rao anchors (C) never significantly outperform linear control D; plain PCA or truncation suffices for MRL-trained \texttt{jina-v3}; and full-width \texttt{int8} quantization is statistically lossless.}\label{fig:anchors}
+% \end{sidewaysfigure}
+%
+% \begin{sidewaystable}[p]
+% \caption{Held-out dimensionality reduction and quantization on MLDR-en (800 test queries; dev-selected settings; \textbf{test nDCG@10} and bytes per document in fp16, or 1\,B/dim for \texttt{int8}). Linear control D (Euclidean) stores one extra scalar ($-\|v\|^2/2$, +2\,B). For \texttt{linear-pca} (E2), $\star$ indicates a statistically significant gain over unsupervised PCA at the same dimension (95\% paired bootstrap CI excluding~0 over the 800 test queries). Best compressed score at 256--514\,B per row in \textbf{bold}.}\label{tab:anchors}
+% \scriptsize
+% \setlength{\tabcolsep}{2.6pt}
+% \begin{tabular}{@{}l|cc|cc|cc|cc|cc|cc|cc@{}}
+% \toprule
+%  & Full fp16 & Full \texttt{int8} & \multicolumn{2}{c|}{Trunc.} & \multicolumn{2}{c|}{PCA} & \multicolumn{2}{c|}{$k$-means B} & \multicolumn{2}{c|}{Anchors C} & \multicolumn{2}{c|}{Linear D} & \multicolumn{2}{c}{\texttt{linear-pca} (E2)} \\
+% Model & nDCG (B) & nDCG (B) & 512\,B & 256\,B & 512\,B & 256\,B & 512\,B & 256\,B & 512\,B & 256\,B & 514\,B & 258\,B & 512\,B & 256\,B \\
+% \midrule
+% BGE-small & 0.678 (768) & 0.677 (384) & --- & --- & 0.608 & 0.544 & 0.231 & 0.256 & 0.658 & 0.634 & 0.662 & 0.636 & \textbf{0.663}$^\star$ & 0.636$^\star$ \\
+% E5-base & 0.728 (1,536) & 0.726 (768) & --- & --- & 0.679 & 0.620 & 0.258 & 0.226 & 0.705 & 0.652 & \textbf{0.708} & 0.655 & \textbf{0.708}$^\star$ & 0.659$^\star$ \\
+% BGE-M3 & 0.748 (2,048) & 0.748 (1,024) & 0.680 & 0.588 & 0.682 & 0.620 & 0.209 & 0.182 & 0.721 & 0.676 & 0.719 & 0.684 & \textbf{0.728}$^\star$ & 0.683$^\star$ \\
+% Jina-v3 & 0.706 (2,048) & 0.706 (1,024) & 0.698 & 0.676 & 0.697 & 0.671 & 0.323 & 0.289 & 0.690 & 0.658 & 0.691 & 0.672 & \textbf{0.701} & 0.678 \\
+% Qwen3 & 0.748 (2,048) & 0.748 (1,024) & 0.705 & 0.677 & 0.717 & 0.681 & 0.404 & 0.376 & 0.696 & 0.691 & 0.723 & 0.703 & \textbf{0.729}$^\star$ & 0.697$^\star$ \\
+% \botrule
+% \end{tabular}
+% \end{sidewaystable}
+%
+% Figure~\ref{fig:anchors} and Table~\ref{tab:anchors} establish a clear conclusion: \emph{KL distillation drives compression quality on non-Matryoshka encoders, Fisher--Rao simplex geometry does not help, PCA followed by short distillation fine-tuning (\texttt{linear-pca}) is the practical compressed choice, and full-width \texttt{int8} quantization is lossless}:
+% \begin{enumerate}
+%     \item \textbf{\texttt{linear-pca} (E2) is the strongest and simplest compressed arm.} Starting a linear map at PCA and fine-tuning with KL distillation significantly beats unsupervised PCA on 4 of 5 models—by $+0.092 / +0.054$ on \texttt{bge-small}, $+0.038 / +0.029$ on \texttt{e5}, $+0.062 / +0.046$ on \texttt{bge-m3}, and $+0.017 / +0.012$ on \texttt{qwen3} at 128 / 256 dimensions (all 95\% CIs excluding~0)—while retaining 97--99\% of full-dimension nDCG@10 at 256 dimensions (512\,B in fp16). Per byte, 256-dim \texttt{linear-pca} (512\,B) matches 512-dim truncation (1,024\,B) on \texttt{bge-m3} (0.728 vs.\ 0.721) and approaches it on \texttt{qwen3} (0.729 vs.\ 0.736). It is never significantly worse than D ($-0.006$ to $+0.010$; significantly better on \texttt{jina-v3} at 256), significantly beats C on \texttt{jina-v3} at 128 ($+0.020^\star$) and 256 ($+0.011^\star$) and on \texttt{qwen3} at 256 ($+0.032^\star$), requires no $\tau$ or centering tuning (learning rates $10^{-4}$ and $10^{-3}$ agree within 0.007 everywhere), and converges rapidly (often within 3--55 epochs). By contrast, untrained spherical $k$-means anchors (B) collapse to 0.18--0.40, and on MRL-trained \texttt{jina-v3} the gain of \texttt{linear-pca} over PCA ($+0.004$ to $+0.007$) is not statistically significant, showing that plain PCA or truncation is already sufficient for \texttt{jina-v3}.
+%     \item \textbf{Fisher--Rao read-out never helps over linear projection (E1, E3, and $\tau$ sweep).} Paired bootstrap testing (E1) shows that C $-$ D is a statistical tie on \texttt{bge-small}, \texttt{e5}, and \texttt{bge-m3}, whereas C is \textbf{significantly worse} than D in 3 of 10 cells—\texttt{jina-v3} at 128 ($-0.014^\star$) and \texttt{qwen3} at 128 ($-0.012^\star$) and 256 ($-0.027^\star$)—and nowhere significantly better. Examining temperature $\tau$ clarifies why: at small $\tau$, where the Fisher--Rao simplex curvature is sharpest, C loses up to 0.12 nDCG@10; C only catches up to D at $\tau \ge 0.1$, where the softmax becomes nearly linear. Extending anchor training from 60 to 200 epochs (E3) moves C by only 0.000 to $+0.011$ setting by setting and leaves \texttt{jina-v3}'s best runs unchanged, ruling out undertraining and confirming that the small margins on \texttt{jina-v3} and \texttt{qwen3} reflect limited headroom.
+%     \item \textbf{Full-width \texttt{int8} quantization is statistically lossless.} Symmetric \texttt{int8} quantization halves vector storage while shifting test nDCG@10 by $-0.002$ to $+0.000$ across all five models (every 95\% CI includes~0; top-10 overlap 98.0--99.5\%). Whenever storage permits 1 byte per native dimension, full-width \texttt{int8} is free.
+%     \item \textbf{Caveats and architectural boundary.} Four caveats qualify these compression findings: (a) the 95\% paired bootstrap intervals capture test-query sampling over the 800 test queries only, excluding variance from selecting hyperparameters on 142 dev queries; (b) all training runs use a single random seed; (c) the LDA arms and corpus-adaptive training mode from our initial experimental plan were not run; and (d) because a \texttt{clawmarc} card is fixed at 4,096 bytes regardless of vector width, dimensionality reduction shrinks the \emph{packed search matrices} built over card shards (and frees arena bytes inside the card for longer text prefixes or quantization metadata) rather than shrinking the card file itself.
+% \end{enumerate}
+
+\section{Future Research Directions}\label{sec:future}
+
+Our findings point to four next steps for the federated edge-catalog architecture:
+\begin{itemize}
+    \item \textbf{Specifying next-generation card profiles:} Registering 768-dimensional fp16 profiles (for \texttt{e5} natively, and truncated and re-normalized \texttt{bge-m3} or \texttt{qwen3}) with pinned \texttt{fixed} non-overlapping chunking and \texttt{mean\_tokw} reduction in the \texttt{clawmarc} specification, paired with archived model root cards and C99 verifier support.
+    \item \textbf{Unbiased, position-controlled synthetic benchmarks:} Completing local-LLM synthetic query sets for MLDR (stratified by passage position and length, with reduced rare-word overlap) to remove MLDR's lexical and positional artifacts, and adding a legal-domain collection such as LEMUR~\cite{BabaAhmadi:2026} once it has information-seeking queries.
+    \item \textbf{Hybrid lexical--dense and multi-stage retrieval:} Using the card vector for first-pass recall (0.934--0.948 R@100 on MLDR-en for the four candidate models) and re-ranking with lexical scoring over the card text or an external full-text index; the gap between card-text and full-text BM25 on MLDR is what such an external index can add. Best-chunk and quantized secondary indexes are further options.
+    \item \textbf{Compression and at-scale edge validation:} Completing the compression study (Section~\ref{sec:infogeom}) and measuring raw 4,096-byte stride scanning, packed compressed indexes, and hierarchical federated routing on 1M+ cards and low-end ARM/Jetson hardware.
+\end{itemize}
+
+\backmatter
+
+\section*{Acknowledgements}
+We gratefully acknowledge an NVIDIA academic hardware grant supporting this research. Portions of the software engineering (toolkit implementation, experiment automation, and code review) and manuscript preparation were carried out with assistance from generative AI systems (Anthropic Claude, OpenAI GPT-5 Codex, and Google Gemini) under the direct supervision and verification of the authors, who take full responsibility for all experimental measurements and claims.
+
+\section*{Declarations}
+\begin{itemize}
+    \item \textbf{Funding:} Supported in part by an NVIDIA academic hardware grant on Local Index Language Modeling.
+    \item \textbf{Competing interests:} The authors declare no competing interests.
+    \item \textbf{Author contributions:} V.\,S.\ designed and executed the \texttt{mintkit} experiments, same-topic benchmarks, and manuscript drafting; \'A.\,V.\ proposed the information-geometric Fisher--Rao anchor compression formulation; S.\,A.\ developed and verified the \emph{Clawmarc at Scale} exact indexing and retrieval kernels; A.\,K.\ conceived the \texttt{clawmarc} specification and supervised the project.
+    \item \textbf{Data and code availability:} Code, sample lists, and aggregated evaluation CSV/JSON outputs are maintained at \url{https://github.com/kornai/clawmarc} (branch \texttt{vincesz-fred}); the report sources will be committed with this release. Raw public benchmarks (Cranfield, RCV1, MLDR) are referenced from their original repositories.
+\end{itemize}
+
+\begin{appendices}
+
+\section{Full Reduction Results}\label{sec:appendix_reductions}
+
+Table~\ref{tab:reductions} lists every model--collection combination summarized in Table~\ref{tab:reduction_summary}.
+
+\begin{table}[!tbp]
+\caption{Chunk-to-document reduction operators in \textbf{nDCG@10} (\texttt{fixed} 512/128 non-overlapping chunks; 768-d for \texttt{bge-m3}, \texttt{jina-v3}, and \texttt{qwen3}; leading zeros omitted). Best reduction per row in \textbf{bold}.}\label{tab:reductions}
+\scriptsize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Dataset & Model & \texttt{mean\_tokw} & \texttt{mean} & \texttt{max} & \texttt{head} & \texttt{ema} \\
+\midrule
+Cranfield & mBERT & \textbf{.072} & \textbf{.072} & \textbf{.072} & \textbf{.072} & \textbf{.072} \\
+ & MPNet & \textbf{.311} & .278 & .239 & .289 & .253 \\
+ & BGE-small & .392 & \textbf{.393} & .392 & \textbf{.393} & \textbf{.393} \\
+ & E5-base & \textbf{.367} & .334 & \textbf{.367} & .334 & .334 \\
+ & BGE-M3 & \textbf{.363} & .360 & .360 & .361 & .360 \\
+ & Jina-v3 & .383 & .383 & \textbf{.385} & .383 & .383 \\
+ & Qwen3 & \textbf{.430} & \textbf{.430} & .429 & \textbf{.430} & \textbf{.430} \\
+\midrule
+RCV1 & mBERT & \textbf{.072} & .051 & .069 & .052 & .049 \\
+ & MPNet & .446 & .431 & .394 & \textbf{.448} & .353 \\
+ & BGE-small & .418 & .381 & \textbf{.465} & .384 & .383 \\
+ & E5-base & .256 & .158 & \textbf{.291} & .163 & .148 \\
+ & BGE-M3 & .291 & .204 & \textbf{.355} & .218 & .205 \\
+ & Jina-v3 & .488 & .473 & \textbf{.494} & .474 & .469 \\
+ & Qwen3 & \textbf{.481} & .458 & .476 & .460 & .460 \\
+\midrule
+MLDR-en & mBERT & \textbf{.191} & .122 & .037 & .106 & .134 \\
+ & MPNet & \textbf{.588} & .587 & .143 & .500 & .351 \\
+ & BGE-small & \textbf{.678} & .673 & .179 & .661 & .579 \\
+ & E5-base & \textbf{.728} & .724 & .017 & .699 & .585 \\
+ & BGE-M3 & \textbf{.738} & .735 & .228 & .710 & .583 \\
+ & Jina-v3 & \textbf{.703} & \textbf{.703} & .483 & .684 & .569 \\
+ & Qwen3 & \textbf{.745} & .742 & .330 & .724 & .608 \\
+\midrule
+MLDR-de & mBERT & \textbf{.152} & .133 & .037 & .123 & .126 \\
+ & MPNet & .415 & \textbf{.417} & .080 & .364 & .223 \\
+ & BGE-small & \textbf{.341} & \textbf{.341} & .014 & .321 & .216 \\
+ & E5-base & .456 & \textbf{.457} & .027 & .450 & .387 \\
+ & BGE-M3 & \textbf{.580} & \textbf{.580} & .153 & .565 & .462 \\
+ & Jina-v3 & .582 & \textbf{.583} & .449 & .566 & .477 \\
+ & Qwen3 & .562 & \textbf{.565} & .230 & .535 & .445 \\
+\midrule
+MLDR-ar & mBERT & \textbf{.132} & .082 & .019 & .082 & .064 \\
+ & MPNet & \textbf{.391} & .390 & .139 & .304 & .214 \\
+ & BGE-small & .022 & .021 & .000 & \textbf{.028} & .008 \\
+ & E5-base & \textbf{.547} & .539 & .019 & .535 & .399 \\
+ & BGE-M3 & \textbf{.579} & .575 & .220 & .549 & .466 \\
+ & Jina-v3 & \textbf{.561} & .560 & .437 & .530 & .453 \\
+ & Qwen3 & \textbf{.525} & .523 & .241 & .501 & .382 \\
+\botrule
+\end{tabular}
+\end{table}
+
+\end{appendices}
+
+\bibliography{references} % Uses sn-mathphys-num.bst automatically
+
+\end{document}
